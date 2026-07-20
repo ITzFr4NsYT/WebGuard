@@ -18,14 +18,25 @@ func TestLoadUsesDefaults(t *testing.T) {
 	if cfg.DatabasePingTimeout != defaultDatabasePing {
 		t.Errorf("DatabasePingTimeout = %s, want %s", cfg.DatabasePingTimeout, defaultDatabasePing)
 	}
+	if cfg.ScannerHTTP.ConnectTimeout != defaultScannerConnect ||
+		cfg.ScannerHTTP.MaxResponseHeaderBytes != defaultScannerHeaderBytes ||
+		cfg.ScannerHTTP.MaxResponseBodyBytes != defaultScannerBodyBytes {
+		t.Errorf("unexpected scanner defaults: %#v", cfg.ScannerHTTP)
+	}
 }
 
 func TestLoadAcceptsValidOverrides(t *testing.T) {
 	values := map[string]string{
-		"WEBGUARD_HTTP_ADDRESS":          "127.0.0.1:9090",
-		"WEBGUARD_DATABASE_URL":          "postgresql://user:password@db:5432/app?sslmode=require",
-		"WEBGUARD_DATABASE_PING_TIMEOUT": "3s",
-		"WEBGUARD_SHUTDOWN_TIMEOUT":      "12s",
+		"WEBGUARD_HTTP_ADDRESS":                      "127.0.0.1:9090",
+		"WEBGUARD_DATABASE_URL":                      "postgresql://user:password@db:5432/app?sslmode=require",
+		"WEBGUARD_DATABASE_PING_TIMEOUT":             "3s",
+		"WEBGUARD_SHUTDOWN_TIMEOUT":                  "12s",
+		"WEBGUARD_SCANNER_CONNECT_TIMEOUT":           "4s",
+		"WEBGUARD_SCANNER_TLS_HANDSHAKE_TIMEOUT":     "6s",
+		"WEBGUARD_SCANNER_RESPONSE_HEADER_TIMEOUT":   "8s",
+		"WEBGUARD_SCANNER_REQUEST_TIMEOUT":           "45s",
+		"WEBGUARD_SCANNER_MAX_RESPONSE_HEADER_BYTES": "32768",
+		"WEBGUARD_SCANNER_MAX_RESPONSE_BODY_BYTES":   "524288",
 	}
 
 	cfg, err := load(func(key string) string { return values[key] })
@@ -35,6 +46,14 @@ func TestLoadAcceptsValidOverrides(t *testing.T) {
 
 	if cfg.DatabasePingTimeout != 3*time.Second || cfg.ShutdownTimeout != 12*time.Second {
 		t.Fatalf("unexpected durations: ping=%s shutdown=%s", cfg.DatabasePingTimeout, cfg.ShutdownTimeout)
+	}
+	if cfg.ScannerHTTP.ConnectTimeout != 4*time.Second ||
+		cfg.ScannerHTTP.TLSHandshakeTimeout != 6*time.Second ||
+		cfg.ScannerHTTP.ResponseHeaderTimeout != 8*time.Second ||
+		cfg.ScannerHTTP.RequestTimeout != 45*time.Second ||
+		cfg.ScannerHTTP.MaxResponseHeaderBytes != 32768 ||
+		cfg.ScannerHTTP.MaxResponseBodyBytes != 524288 {
+		t.Fatalf("unexpected scanner options: %#v", cfg.ScannerHTTP)
 	}
 }
 
@@ -52,6 +71,12 @@ func TestLoadRejectsInvalidConfiguration(t *testing.T) {
 		{name: "database URL", key: "WEBGUARD_DATABASE_URL", value: "postgres://", phrase: "valid PostgreSQL"},
 		{name: "ping duration", key: "WEBGUARD_DATABASE_PING_TIMEOUT", value: "forever", phrase: "valid duration"},
 		{name: "zero timeout", key: "WEBGUARD_SHUTDOWN_TIMEOUT", value: "0s", phrase: "greater than zero"},
+		{name: "scanner connect maximum", key: "WEBGUARD_SCANNER_CONNECT_TIMEOUT", value: "31s", phrase: "at most"},
+		{name: "scanner TLS duration", key: "WEBGUARD_SCANNER_TLS_HANDSHAKE_TIMEOUT", value: "never", phrase: "valid duration"},
+		{name: "scanner header timeout", key: "WEBGUARD_SCANNER_RESPONSE_HEADER_TIMEOUT", value: "0s", phrase: "greater than zero"},
+		{name: "scanner request maximum", key: "WEBGUARD_SCANNER_REQUEST_TIMEOUT", value: "3m", phrase: "at most"},
+		{name: "scanner header bytes", key: "WEBGUARD_SCANNER_MAX_RESPONSE_HEADER_BYTES", value: "lots", phrase: "whole number"},
+		{name: "scanner body bytes", key: "WEBGUARD_SCANNER_MAX_RESPONSE_BODY_BYTES", value: "0", phrase: "greater than zero"},
 	}
 
 	for _, tt := range tests {

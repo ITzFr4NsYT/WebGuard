@@ -5,17 +5,17 @@
 - **Date:** 2026-07-20
 - **Agent or model:** GPT-5.6 Sol
 - **Branch:** `master`
-- **Latest commit:** `54ec3ed` — Phase 1 through Phase 4 baseline
-- **Session objective:** Implement Phase 5 — DNS Resolution and Destination Validation only.
+- **Latest commit:** `fc0ddb4` — Phase 5 DNS and destination validation baseline
+- **Session objective:** Implement Phase 6 — Safe Outbound HTTP Client only.
 
 ## 2. Current Project Status
 
-- **Current development area:** Scanner DNS and destination validation foundation
-- **Current objective:** Timeout-bounded DNS resolution, all-address destination validation, typed safe errors, pinned-candidate data, tests, and security evidence
+- **Current development area:** Scanner safe outbound HTTP foundation
+- **Current objective:** Pinned validated-IP connections, TLS/Host preservation, proxy and redirect restrictions, bounded requests, typed safe errors, tests, and security evidence
 - **Objective status:** Complete
-- **Last completed objective:** Phase 5 — DNS Resolution and Destination Validation
-- **Next recommended objective:** Phase 6 — Safe Outbound HTTP Client, only after human review and explicit assignment in a new session
-- **Overall repository state:** Operational target workflow plus isolated, tested IP, DNS, and destination validation; no HTTP client, public scan API, or outbound connection exists
+- **Last completed objective:** Phase 6 — Safe Outbound HTTP Client
+- **Next recommended objective:** Phase 7 — Safe Redirect Handling, only after human review and explicit assignment in a new session
+- **Overall repository state:** Operational target workflow plus isolated, tested IP, DNS, destination validation, and single-hop HTTP client; no public scan API, redirect following, or scan orchestration exists
 
 ## 3. Repository State
 
@@ -35,10 +35,12 @@
 - Standard-library-only IPv4/IPv6 classifier with canonicalisation, stable blocked reason codes, mapped-address protection, fail-closed IPv6 policy, and boundary tests.
 - Injectable DNS resolver interface and system resolver with caller cancellation, a mandatory timeout capped at 30 seconds, typed safe failures, and deterministic deduplication.
 - Destination validator that handles literals, blocks localhost-style and ambiguous numeric names, validates every answer, rejects mixed or empty responses, and returns only canonical candidates with the hostname retained.
+- Isolated single-hop HTTP client with copied candidate snapshots, deterministic validated-IP fallback, canonical URL checks, preserved HTTP Host and TLS verification, no proxy or redirect following, bounded responses, and typed safe errors.
+- Centrally validated scanner connection, TLS, response-header, overall-request, header-size, and body-size limits.
 
 ### Components not implemented
 
-- Outbound HTTP, validated dialing, redirects, scanning, rules, authentication, and reports.
+- Redirect validation, scan orchestration/API/persistence, rules, authentication, and reports.
 
 ### Application entry points
 
@@ -78,6 +80,10 @@
 - Added typed DNS timeout, cancellation, lookup-failure, and empty-result errors that do not expose raw resolver details.
 - Added destination validation for literals and hostnames, all-answer IP classification, mixed-answer rejection, localhost blocking, candidate deduplication, and hostname preservation.
 - Added focused resolver and destination tests for public-only, private-only, mixed, empty, failed, malformed, mapped, cancellation, timeout, and safe-error behavior.
+- Committed the reviewed Phase 5 baseline as `fc0ddb4` before beginning Phase 6.
+- Added a custom per-request transport that dials only copied and revalidated candidates while preserving hostname identity for HTTP and TLS.
+- Added GET/HEAD restrictions, the identifiable WebGuard user agent, disabled proxy inheritance, disabled redirect following, TLS 1.2 minimum verification, layered timeouts, bounded response headers/bodies, and connection cleanup.
+- Added Phase 6 tests for pinning, rebinding, candidate mutation, fallback, proxy variables, redirects, TLS trust/hostname checks, timeouts, limits, cancellation, cleanup, canonical URLs, and safe errors.
 
 ## 5. Architecture and Security Decisions
 
@@ -87,7 +93,7 @@
 - The backend runtime runs as an unprivileged user with a read-only filesystem, dropped capabilities, and `no-new-privileges`.
 - Compose ports bind to loopback only. The fallback database password is explicitly local-only.
 - PostgreSQL 18 data is mounted at `/var/lib/postgresql`, matching the current official image layout.
-- No outbound HTTP client, dialer, redirect handling, public scan API, or scanner integration exists.
+- No redirect handling, public scan API, persistence, or scanner orchestration exists.
 - Migrations run in a separate one-shot process before API startup, allowing hosted deployments to separate DDL and runtime privileges.
 - Target persistence rejects unconfirmed authorisation and credential-bearing or malformed URLs before database access.
 - The target schema stores only Phase 2 registration fields, bounds untrusted text, and keeps owner optional.
@@ -101,8 +107,13 @@
 - DNS is performed only through the injected resolver boundary. The production resolver applies both caller cancellation and its own bounded timeout.
 - Any blocked or invalid DNS answer rejects the complete result, including mixed public and blocked responses.
 - Localhost-style and ambiguous digits-and-dots hostnames are rejected before DNS; direct IP literals are classified without DNS.
-- Validated destinations separate the canonical hostname from candidate IPs. Phase 6 must dial a returned candidate directly while retaining the hostname for TLS verification and HTTP Host handling.
+- Validated destinations separate the canonical hostname from candidate IPs; the Phase 6 client dials returned candidates directly while retaining the hostname for TLS verification and HTTP Host handling.
 - DNS caching is intentionally not introduced. Each validation call represents one lookup snapshot; candidates remain immutable for that result.
+- The HTTP client copies and revalidates each destination snapshot, then ignores the transport-supplied hostname and dials candidates directly in resolver order.
+- Each request uses a fresh transport with proxy inheritance disabled and keep-alives disabled, preventing cross-snapshot connection reuse.
+- The canonical URL hostname must match the destination hostname. TLS verifies that hostname and cannot be disabled through production configuration.
+- Phase 6 returns redirect responses without following them; Phase 7 must revalidate every redirect hop before any new connection.
+- Responses are collected within configured header/body limits under an overall deadline and closed before the client returns.
 
 ## 6. Database and Migration State
 
@@ -138,7 +149,7 @@ dependency details are not returned.
 
 | Command or check | Result | Notes |
 | --- | --- | --- |
-| `gofmt -w .` | Passed | Backend formatted |
+| `gofmt -l .` | Passed | No unformatted backend files |
 | `go vet ./...` | Passed | No findings |
 | `go test ./...` | Passed | Uncached PostgreSQL-backed API, configuration, URL, migration, and CRUD repository tests |
 | `go build ./cmd/api` | Passed | Local backend build |
@@ -171,6 +182,17 @@ dependency details are not returned.
 | Phase 5 static network review | Passed | Intended DNS resolver exists; no HTTP client, dialer, TLS transport, or API integration exists |
 | Phase 5 adversarial review SR-005-01 | Passed | No critical, high, or medium findings; suggested test hardening added |
 | Final Phase 5 backend suite | Passed | Formatting, vet, uncached tests, command builds, module verification, vulnerability scan, and IDE diagnostics |
+| Phase 6 pinned-dial tests | Passed | Exact candidate IP/port, ordered fallback, IPv6 formatting, Host/user-agent preservation, and snapshot-copy behavior |
+| Phase 6 rebinding test | Passed | Resolver changes after validation cannot alter the dialed candidate |
+| Phase 6 proxy/redirect test | Passed | HTTP/HTTPS proxy variables are ignored and 3xx responses are not followed |
+| Phase 6 TLS tests | Passed | Trusted hostname succeeds; untrusted and hostname-mismatched certificates fail safely |
+| Phase 6 limit tests | Passed | Connect, TLS, header, overall deadlines, header/body caps, cancellation, and closure are enforced |
+| Phase 6 safe-error tests | Passed | Stable typed errors omit hostnames, IPs, URLs, certificate details, and dependency messages |
+| Phase 6 security review SR-005-02 | Passed | No critical, high, or medium findings; candidate-copy and canonical-URL hardening added |
+| Final Phase 6 backend suite | Passed | Formatting, module verification, vet, uncached PostgreSQL-backed tests, both builds, vulnerability scan, and IDE diagnostics |
+| Final Phase 6 frontend suite | Passed | Format, lint, type-check, 6 tests, build, and high-severity audit with 0 vulnerabilities |
+| Final Phase 6 Compose build | Passed | Configuration valid and backend, migrate, and frontend images built |
+| Final Phase 6 Gitleaks scan | Passed | Gitleaks 8.28.0 found no workspace leaks |
 
 ### Checks not run
 
@@ -193,6 +215,12 @@ dependency details are not returned.
 | `WEBGUARD_DATABASE_URL` | PostgreSQL connection URL | No for local defaults | Yes in shared environments |
 | `WEBGUARD_DATABASE_PING_TIMEOUT` | Readiness timeout | No | No |
 | `WEBGUARD_SHUTDOWN_TIMEOUT` | Graceful shutdown timeout | No | No |
+| `WEBGUARD_SCANNER_CONNECT_TIMEOUT` | Complete validated-candidate connection timeout | No | No |
+| `WEBGUARD_SCANNER_TLS_HANDSHAKE_TIMEOUT` | TLS handshake timeout | No | No |
+| `WEBGUARD_SCANNER_RESPONSE_HEADER_TIMEOUT` | Response-header timeout | No | No |
+| `WEBGUARD_SCANNER_REQUEST_TIMEOUT` | Overall single-request deadline | No | No |
+| `WEBGUARD_SCANNER_MAX_RESPONSE_HEADER_BYTES` | Maximum response-header bytes | No | No |
+| `WEBGUARD_SCANNER_MAX_RESPONSE_BODY_BYTES` | Maximum response-body bytes | No | No |
 | `WEBGUARD_TEST_DATABASE_URL` | Explicit database for integration tests | Yes for database tests | Yes |
 | `POSTGRES_DB` | Local database name | No | No |
 | `POSTGRES_USER` | Local database user | No | No |
@@ -207,21 +235,23 @@ dependency details are not returned.
 - `SR-018` and `SR-019` are marked Implemented, not Verified, because hosted CI and human review evidence do not exist yet.
 - `SR-001`, `SR-003`, and `SR-017` are marked Implemented, not Verified; SR-001 requires manual authorisation-control review and hosted CI has not run.
 - `SR-004` now has destination-integration evidence but remains Implemented because human review is pending.
-- `SR-005` is In progress: DNS and candidate validation exist, but human review and the Phase 6 validated-IP dial path do not.
+- `SR-005`, `SR-008`, `SR-009`, and `SR-010` are Implemented, not Verified, because human review and hosted CI evidence remain pending.
+- `SR-007` and `SR-024` are In progress: Phase 6 provides request limits, cancellation, and cleanup, while redirect limits and scan-level concurrency remain later work.
 - Gitleaks is not installed on the workstation PATH; the pinned 8.28.0 container completed the scan instead.
 
 ## 12. Blockers and Incomplete Work
 
-No Phase 5 blocker or partial deliverable remains. The module is intentionally
-not connected to target registration, an API, or outbound HTTP. TM-002 cannot be
-fully mitigated until Phase 6 proves that connection code dials a validated
-candidate without resolving the hostname again.
+No Phase 6 blocker or partial deliverable remains. The client is intentionally
+not connected to target registration or a public scan API. TM-002 remains In
+progress until the isolated validated connection is integrated and human
+reviewed. Redirects remain disabled until Phase 7 supplies complete per-hop
+validation.
 
 ## 13. Recommended Next Actions
 
-1. Complete human review of the Phase 5 resolver, destination validator, and SR-005/TM-001/TM-002 assumptions.
-2. Review and commit the uncommitted Phase 5 work only if explicitly requested.
-3. Begin Phase 6 only in a separately assigned session, with tests proving the transport dials a validated IP and performs no uncontrolled second DNS lookup.
+1. Complete human review of the Phase 5 and Phase 6 resolver, destination, pinning, TLS, proxy, limit, and error-handling controls.
+2. Review and commit the uncommitted Phase 6 work only if explicitly requested.
+3. Begin Phase 7 only in a separately assigned session, with complete URL, DNS, IP, and connection revalidation for every redirect hop.
 
 ## 14. Useful Commands
 
@@ -257,6 +287,7 @@ npm run build
 | Target domain | `backend/internal/target/` | URL normalisation, target model, repository, and tests |
 | DNS resolver | `backend/internal/scanner/dns/` | Resolver interface, bounded production resolver, typed errors, and tests |
 | Scanner validation | `backend/internal/scanner/validation/` | IP policy, all-answer destination validation, candidate output, and tests |
+| Outbound HTTP client | `backend/internal/scanner/httpclient/` | Pinned transport, TLS/Host identity, limits, typed errors, and tests |
 | Frontend workflow | `frontend/src/App.tsx`, `frontend/src/features/targets/` | Readiness and authorised target management |
 | Local environment | `docker-compose.yml` | Migration-gated local service stack |
 | CI | `.github/workflows/ci.yml` | Quality and security checks |
@@ -275,6 +306,7 @@ npm run build
 - [x] Threat model
 - [x] Target API documentation
 - [x] Phase 5 DNS and destination-validation evidence
+- [x] Phase 6 outbound HTTP and validated-dial evidence
 
 ## 17. Final Checklist
 
@@ -284,4 +316,4 @@ npm run build
 - [x] Failing attempts and corrections documented
 - [x] Security-sensitive decisions documented
 - [x] No known secrets or sensitive target data added
-- [x] Phase 6 identified without starting it
+- [x] Phase 7 identified without starting it

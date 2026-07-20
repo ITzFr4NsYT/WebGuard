@@ -8,6 +8,8 @@ import (
 	"os"
 	"strconv"
 	"time"
+
+	scannerhttp "github.com/webguard-auditor/webguard-auditor/backend/internal/scanner/httpclient"
 )
 
 const (
@@ -15,16 +17,23 @@ const (
 	defaultDatabaseURL        = "postgres://webguard:webguard-local-only@localhost:5432/webguard?sslmode=disable"
 	defaultDatabasePing       = 2 * time.Second
 	defaultShutdownTimeout    = 10 * time.Second
+	defaultScannerConnect     = 5 * time.Second
+	defaultScannerTLS         = 5 * time.Second
+	defaultScannerHeaders     = 10 * time.Second
+	defaultScannerRequest     = 30 * time.Second
+	defaultScannerHeaderBytes = 64 << 10
+	defaultScannerBodyBytes   = 1 << 20
 	maxDatabasePingTimeout    = 30 * time.Second
 	maxGracefulShutdownPeriod = time.Minute
 )
 
-// Config contains the process settings required by the foundation API.
+// Config contains validated process and scanner settings.
 type Config struct {
 	HTTPAddress         string
 	DatabaseURL         string
 	DatabasePingTimeout time.Duration
 	ShutdownTimeout     time.Duration
+	ScannerHTTP         scannerhttp.Options
 }
 
 // Load reads and validates configuration from the environment.
@@ -38,6 +47,14 @@ func load(getenv func(string) string) (Config, error) {
 		DatabaseURL:         valueOrDefault(getenv("WEBGUARD_DATABASE_URL"), defaultDatabaseURL),
 		DatabasePingTimeout: defaultDatabasePing,
 		ShutdownTimeout:     defaultShutdownTimeout,
+		ScannerHTTP: scannerhttp.Options{
+			ConnectTimeout:         defaultScannerConnect,
+			TLSHandshakeTimeout:    defaultScannerTLS,
+			ResponseHeaderTimeout:  defaultScannerHeaders,
+			RequestTimeout:         defaultScannerRequest,
+			MaxResponseHeaderBytes: defaultScannerHeaderBytes,
+			MaxResponseBodyBytes:   defaultScannerBodyBytes,
+		},
 	}
 
 	var err error
@@ -51,6 +68,42 @@ func load(getenv func(string) string) (Config, error) {
 		cfg.ShutdownTimeout, err = parseDuration(raw, maxGracefulShutdownPeriod)
 		if err != nil {
 			return Config{}, fmt.Errorf("WEBGUARD_SHUTDOWN_TIMEOUT: %w", err)
+		}
+	}
+	if raw := getenv("WEBGUARD_SCANNER_CONNECT_TIMEOUT"); raw != "" {
+		cfg.ScannerHTTP.ConnectTimeout, err = parseDuration(raw, scannerhttp.MaximumConnectTimeout)
+		if err != nil {
+			return Config{}, fmt.Errorf("WEBGUARD_SCANNER_CONNECT_TIMEOUT: %w", err)
+		}
+	}
+	if raw := getenv("WEBGUARD_SCANNER_TLS_HANDSHAKE_TIMEOUT"); raw != "" {
+		cfg.ScannerHTTP.TLSHandshakeTimeout, err = parseDuration(raw, scannerhttp.MaximumTLSHandshakeTimeout)
+		if err != nil {
+			return Config{}, fmt.Errorf("WEBGUARD_SCANNER_TLS_HANDSHAKE_TIMEOUT: %w", err)
+		}
+	}
+	if raw := getenv("WEBGUARD_SCANNER_RESPONSE_HEADER_TIMEOUT"); raw != "" {
+		cfg.ScannerHTTP.ResponseHeaderTimeout, err = parseDuration(raw, scannerhttp.MaximumResponseHeaderTimeout)
+		if err != nil {
+			return Config{}, fmt.Errorf("WEBGUARD_SCANNER_RESPONSE_HEADER_TIMEOUT: %w", err)
+		}
+	}
+	if raw := getenv("WEBGUARD_SCANNER_REQUEST_TIMEOUT"); raw != "" {
+		cfg.ScannerHTTP.RequestTimeout, err = parseDuration(raw, scannerhttp.MaximumRequestTimeout)
+		if err != nil {
+			return Config{}, fmt.Errorf("WEBGUARD_SCANNER_REQUEST_TIMEOUT: %w", err)
+		}
+	}
+	if raw := getenv("WEBGUARD_SCANNER_MAX_RESPONSE_HEADER_BYTES"); raw != "" {
+		cfg.ScannerHTTP.MaxResponseHeaderBytes, err = parseByteLimit(raw, scannerhttp.MaximumResponseHeaderBytes)
+		if err != nil {
+			return Config{}, fmt.Errorf("WEBGUARD_SCANNER_MAX_RESPONSE_HEADER_BYTES: %w", err)
+		}
+	}
+	if raw := getenv("WEBGUARD_SCANNER_MAX_RESPONSE_BODY_BYTES"); raw != "" {
+		cfg.ScannerHTTP.MaxResponseBodyBytes, err = parseByteLimit(raw, scannerhttp.MaximumResponseBodyBytes)
+		if err != nil {
+			return Config{}, fmt.Errorf("WEBGUARD_SCANNER_MAX_RESPONSE_BODY_BYTES: %w", err)
 		}
 	}
 
@@ -71,6 +124,17 @@ func parseDuration(raw string, maximum time.Duration) (time.Duration, error) {
 	}
 	if value <= 0 || value > maximum {
 		return 0, fmt.Errorf("must be greater than zero and at most %s", maximum)
+	}
+	return value, nil
+}
+
+func parseByteLimit(raw string, maximum int64) (int64, error) {
+	value, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil {
+		return 0, errors.New("must be a whole number of bytes")
+	}
+	if value <= 0 || value > maximum {
+		return 0, fmt.Errorf("must be greater than zero and at most %d bytes", maximum)
 	}
 	return value, nil
 }

@@ -196,9 +196,10 @@ An attacker may access:
 
 **Status**
 
-In progress. URL policy, IP classification, timeout-bounded DNS resolution, and
-all-address destination validation exist with tests. No outbound connection is
-implemented, so blocked-destination integration and manual review remain.
+In progress. URL policy, IP classification, timeout-bounded DNS resolution,
+all-address destination validation, and a pinned single-hop outbound connection
+exist with tests. The client is not integrated into scan orchestration, and
+manual review remains pending.
 
 ### TM-002 — DNS rebinding or time-of-check/time-of-use bypass
 
@@ -232,10 +233,10 @@ An attacker may bypass SSRF controls and reach internal services.
 
 **Status**
 
-In progress. Destination validation returns the preserved hostname separately
-from a set of validated IP candidates and documents that future connection code
-must dial those candidates directly. Phase 6 must implement and test that
-connection behavior before this threat can be treated as mitigated.
+In progress. The outbound client copies and revalidates the destination
+snapshot, dials only its candidates, and retains the hostname for TLS and HTTP.
+Rebinding and candidate-mutation regression tests pass. Integration into scan
+orchestration and manual review remain before this threat can be Mitigated.
 
 ### TM-003 — Redirect-based SSRF
 
@@ -299,7 +300,9 @@ SSRF restrictions may be bypassed.
 
 **Status**
 
-Planned
+In progress. Environment proxy inheritance is disabled in the isolated Phase 6
+client and covered by regression tests. Human review and scanner integration
+remain pending.
 
 ### TM-005 — TLS verification bypass
 
@@ -330,7 +333,9 @@ The scanner may connect to an impersonated service or report data from a man-in-
 
 **Status**
 
-Planned
+In progress. Certificate and hostname verification remain enabled in the
+isolated Phase 6 client, TLS uses the preserved hostname, and no insecure TLS
+option exists. Human review and scanner integration remain pending.
 
 ### TM-006 — Denial of service through slow or oversized responses
 
@@ -375,7 +380,9 @@ The scanner may exhaust:
 
 **Status**
 
-Planned
+In progress. The Phase 6 client enforces connection, TLS, response-header, and
+overall deadlines plus response-header and body limits. Redirect limits and
+scan-level concurrency controls remain later-phase work.
 
 ### TM-007 — Stored cross-site scripting
 

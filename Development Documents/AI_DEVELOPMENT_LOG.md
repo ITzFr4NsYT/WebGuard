@@ -342,3 +342,79 @@ DNS lookup. No HTTP connection exists in this phase.
   Phase 6 pinning and human-review requirements are recorded in
   `SECURITY_REVIEW.md`
 - IDE diagnostics reported no errors in the changed scanner packages
+
+---
+
+## Phase 6 — Safe Outbound HTTP Client
+
+### Task
+
+Implement an isolated, single-hop HTTP client that connects only to validated
+destination candidates while enforcing TLS, proxy, timeout, size, method,
+redirect, cancellation, and safe-error controls.
+
+### AI contribution
+
+Added `backend/internal/scanner/httpclient` with per-request pinned transports,
+ordered validated-candidate fallback, canonical URL checks, preserved HTTP Host
+and TLS server name, an identifiable user agent, typed safe errors, and bounded
+response collection. Added centrally validated scanner limits to configuration,
+Compose, the environment template, and documentation.
+
+### Human verification
+
+Human review is pending. A separate AI-assisted security review found no
+critical, high, or medium issues. SR-005, SR-008, SR-009, and SR-010 are
+Implemented rather than Verified. SR-007 and SR-024 remain In progress because
+redirect limits and scan-level concurrency belong to later phases.
+
+### Security decisions
+
+- Every request receives a fresh transport scoped to a copied destination
+  snapshot; the dial path ignores the transport hostname and uses only
+  validated candidates.
+- The URL must remain in the canonical form produced by target normalisation,
+  and its hostname must match the validated destination.
+- Proxy inheritance and automatic redirects are disabled.
+- TLS verification is enabled with the preserved hostname and a TLS 1.2
+  minimum. No insecure TLS configuration option exists.
+- Only GET and HEAD are accepted. Responses are read through fixed header/body
+  limits and the connection is closed after the transaction.
+- Error strings expose stable categories while wrapped causes remain restricted
+  to trusted internal handling.
+
+### Problems identified
+
+- The first response-closure test read unconsumed request bytes and incorrectly
+  reported that the connection remained open.
+- The separate security review noted that the destination candidate slice was
+  passed by value but still shared backing storage, and that the HTTP boundary
+  relied on upstream canonical URL validation.
+
+### Corrections
+
+- Corrected the closure fixture to consume the request before checking for
+  connection shutdown.
+- Copied candidates before validation/dialing and added a mutation regression
+  test.
+- Re-ran target URL normalisation at the outbound boundary, required exact
+  canonical form, and added non-canonical-host and invalid-port tests.
+
+### Tests and evidence
+
+- Pinning, ordered fallback, IPv6 port, HTTP Host, user-agent, and rebinding
+  tests
+- Proxy environment and disabled-redirect test
+- Trusted, untrusted, and hostname-mismatched TLS tests
+- Constructor, timeout, cancellation, header/body limit, closure, method, URL,
+  and safe-error tests
+- Focused scanner/config tests and uncached PostgreSQL-backed `go test ./...`
+- `gofmt -l .`, `go mod verify`, `go vet ./...`, both command builds, and
+  `govulncheck`: passed
+- Frontend format, lint, type-check, 6 tests, build, and high-severity audit:
+  passed with no vulnerabilities
+- Compose configuration and all service builds: passed
+- Gitleaks 8.28.0 workspace scan: no leaks found
+- Static review found no default resolver, default transport, proxy
+  inheritance, insecure TLS, automatic redirect, or shared HTTP client
+- IDE diagnostics reported no errors in changed source and configuration files

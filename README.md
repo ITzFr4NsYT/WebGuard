@@ -4,12 +4,12 @@ WebGuard Auditor is a defensive web security configuration auditing platform for
 authorised targets. The repository currently contains the target registration
 workflow and the isolated destination-validation foundation: a Go API, React
 frontend, PostgreSQL, versioned migrations, syntax-only URL normalisation,
-target management, IP classification, and timeout-bounded DNS validation.
+target management, IP classification, timeout-bounded DNS validation, and a
+single-hop safe outbound HTTP client.
 
-The DNS and destination modules are not connected to the API. No outbound HTTP
-requests, public scanning, security rules, authentication, or reporting
-functionality exists yet. Registering a target does not resolve or connect to
-it.
+The scanner modules are not connected to the API. No public scanning,
+redirect following, security rules, authentication, or reporting functionality
+exists yet. Registering a target does not resolve or connect to it.
 
 ## Prerequisites
 
@@ -58,8 +58,21 @@ sets, and returns only canonical connection candidates. It retains the
 canonical hostname so a later HTTP transport can use it for TLS verification
 and HTTP host handling while dialing a validated IP directly.
 
-This module performs DNS only when called directly by future scanner code. It
-does not make HTTP requests and is not exposed through the target API.
+This module performs DNS only when called directly by scanner code and is not
+exposed through the target API.
+
+## Safe outbound HTTP client
+
+`backend/internal/scanner/httpclient` performs one controlled `GET` or `HEAD`
+transaction using a destination-validation snapshot. It dials only validated
+IP candidates while retaining the canonical hostname for HTTP Host and TLS
+certificate verification. The client does not inherit proxy settings or follow
+redirects, and it enforces connection, TLS, response-header, overall-request,
+header-size, and body-size limits.
+
+The client uses `WebGuard-Auditor/0.1 authorised-security-assessment` as its
+identifiable user agent. It is an isolated Phase 6 component: no API endpoint or
+target workflow invokes it yet, and redirect handling remains Phase 7 work.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
@@ -149,6 +162,12 @@ npm audit --audit-level=high
 | `WEBGUARD_DATABASE_URL` | PostgreSQL connection URL | Local development URL |
 | `WEBGUARD_DATABASE_PING_TIMEOUT` | Readiness database timeout | `2s` |
 | `WEBGUARD_SHUTDOWN_TIMEOUT` | Graceful API shutdown timeout | `10s` |
+| `WEBGUARD_SCANNER_CONNECT_TIMEOUT` | Complete validated-candidate connection timeout | `5s` |
+| `WEBGUARD_SCANNER_TLS_HANDSHAKE_TIMEOUT` | TLS handshake timeout | `5s` |
+| `WEBGUARD_SCANNER_RESPONSE_HEADER_TIMEOUT` | Response-header timeout | `10s` |
+| `WEBGUARD_SCANNER_REQUEST_TIMEOUT` | Overall single-request deadline | `30s` |
+| `WEBGUARD_SCANNER_MAX_RESPONSE_HEADER_BYTES` | Maximum response-header bytes | `65536` |
+| `WEBGUARD_SCANNER_MAX_RESPONSE_BODY_BYTES` | Maximum response-body bytes | `1048576` |
 | `WEBGUARD_TEST_DATABASE_URL` | Explicit database used by integration tests | None |
 | `VITE_API_PROXY_TARGET` | Vite development proxy destination | `http://localhost:8080` |
 

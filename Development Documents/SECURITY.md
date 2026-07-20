@@ -3,9 +3,9 @@
 ## Supported status
 
 WebGuard Auditor is an early local-development prototype. It is not approved for
-public or shared deployment. It contains isolated IP, DNS, and destination
-validation modules, but no outbound HTTP client or public scanning
-functionality.
+public or shared deployment. It contains isolated IP, DNS, destination
+validation, and single-hop outbound HTTP modules, but no public scanning,
+redirect handling, or scan orchestration functionality.
 
 ## Reporting a security issue
 
