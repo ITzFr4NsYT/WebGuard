@@ -2,11 +2,12 @@ import { useEffect, useState } from 'react'
 import {
   APIError,
   getScan,
+  listScanFindings,
   listScans,
   listScanTransactions,
   startScan,
 } from '../../api/client'
-import type { HTTPTransaction, Scan } from '../../types/scan'
+import type { Finding, HTTPTransaction, Scan } from '../../types/scan'
 import type { Target } from '../../types/target'
 import { ScanResults } from './ScanResults'
 
@@ -19,10 +20,13 @@ export function ScanPanel({ targets }: ScanPanelProps) {
   const [scans, setScans] = useState<Scan[]>([])
   const [selectedScan, setSelectedScan] = useState<Scan | null>(null)
   const [transactions, setTransactions] = useState<HTTPTransaction[]>([])
+  const [findings, setFindings] = useState<Finding[]>([])
   const [loadingScans, setLoadingScans] = useState(false)
   const [loadingResults, setLoadingResults] = useState(false)
+  const [loadingFindings, setLoadingFindings] = useState(false)
   const [starting, setStarting] = useState(false)
   const [error, setError] = useState('')
+  const [findingsError, setFindingsError] = useState('')
   const targetId = targets.some(
     (target) => target.publicId === selectedTargetId,
   )
@@ -54,25 +58,49 @@ export function ScanPanel({ targets }: ScanPanelProps) {
     setSelectedTargetId(nextTargetId)
     setSelectedScan(null)
     setTransactions([])
+    setFindings([])
     setScans([])
     setError('')
+    setFindingsError('')
     setLoadingScans(true)
   }
 
   async function loadResults(scanId: string) {
     setLoadingResults(true)
+    setLoadingFindings(true)
     setError('')
+    setFindingsError('')
+    setTransactions([])
+    setFindings([])
     try {
-      const [scan, scanTransactions] = await Promise.all([
-        getScan(scanId),
-        listScanTransactions(scanId),
-      ])
+      const scan = await getScan(scanId)
       setSelectedScan(scan)
-      setTransactions(scanTransactions)
+      const [transactionsResult, findingsResult] = await Promise.allSettled([
+        listScanTransactions(scanId),
+        listScanFindings(scanId),
+      ])
+      if (transactionsResult.status === 'fulfilled') {
+        setTransactions(transactionsResult.value)
+      } else {
+        setError(
+          errorMessage(
+            transactionsResult.reason,
+            'HTTP transactions could not be loaded',
+          ),
+        )
+      }
+      if (findingsResult.status === 'fulfilled') {
+        setFindings(findingsResult.value)
+      } else {
+        setFindingsError(
+          errorMessage(findingsResult.reason, 'Findings could not be loaded'),
+        )
+      }
     } catch (requestError) {
       setError(errorMessage(requestError, 'Scan results could not be loaded'))
     } finally {
       setLoadingResults(false)
+      setLoadingFindings(false)
     }
   }
 
@@ -168,7 +196,10 @@ export function ScanPanel({ targets }: ScanPanelProps) {
           <ScanResults
             scan={selectedScan}
             transactions={transactions}
+            findings={findings}
             loading={loadingResults}
+            findingsLoading={loadingFindings}
+            findingsError={findingsError}
           />
         ) : (
           <p className="empty-state scan-results-empty">

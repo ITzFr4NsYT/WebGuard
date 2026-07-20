@@ -524,8 +524,10 @@ safely but produces no findings until a later phase registers real rules.
 
 Human review is pending. Phase 9 controls are recorded as Implemented or
 Ongoing, not Verified or Mitigated. The AI-assisted review in
-`SECURITY_REVIEW.md` is not a substitute for human review. Phase 10 is gated to
-a new explicitly assigned session after review.
+`SECURITY_REVIEW.md` is not a substitute for human review. The normal
+transition gated Phase 10 to a new explicitly assigned session after review;
+Phase 10 subsequently proceeded under explicit user override, which did not
+satisfy that review requirement.
 
 ### Security decisions
 
@@ -577,3 +579,86 @@ a new explicitly assigned session after review.
 - IDE lint diagnostics: none.
 - Gitleaks: not run because the tool was unavailable.
 - No commit was created.
+
+---
+
+## Phase 10 — Basic Header and Transport Checks
+
+### Task
+
+Starting from baseline commit `d572a6f`, add the first bounded production rules,
+persist and retrieve their findings, and display findings safely in the
+frontend.
+
+### AI contribution
+
+Added a deterministic production registry containing ten rules: HTTPS
+enforcement, HTTPS downgrade detection, HSTS presence, HSTS syntax, HSTS
+max-age, X-Content-Type-Options, Referrer-Policy, X-Frame-Options, Server
+disclosure, and X-Powered-By disclosure.
+
+Added `GET /api/v1/scans/{scanId}/findings` and frontend findings retrieval and
+display. Extended PostgreSQL integration coverage to production-rule finding
+persistence and frontend coverage to loading, empty, failure, and hostile
+finding-markup states.
+
+### Human verification
+
+Human review is pending. Phase 10 controls remain Implemented or Ongoing, not
+Verified or Mitigated. AI-assisted review record SR-026-02 does not replace
+manual review. The normal phase-transition note remains in force; Phase 11 will
+follow immediately only because the user explicitly overrode that transition
+gate, and the override is not review evidence.
+
+### Security decisions
+
+- Production rules remain passive and defensive; they do not exploit targets,
+  execute JavaScript, fetch linked resources, or add HTTP methods.
+- HTTPS downgrade detection uses recorded redirect metadata. Header rules
+  inspect only the final bounded transaction.
+- HSTS checks apply only to HTTPS final responses and separately report
+  absence, malformed syntax, and weak max-age.
+- Header names are handled case-insensitively, malformed/multiple values are
+  bounded, and findings pass through the mandatory Phase 9 validation and
+  redaction boundary.
+- Server and X-Powered-By findings report information disclosure only and do
+  not claim that a disclosed product/version is vulnerable.
+- Persisted findings retain rule ID/version and remain immutable except for the
+  documented target/scan cascade lifecycle.
+- The findings endpoint uses the existing sanitised API error envelope.
+- React renders finding content as text; no raw HTML rendering was introduced.
+- Reports, exports, scoring, authentication, tenant isolation, rate limiting,
+  and SR-022 report generation remain outside Phase 10.
+
+### Problems identified and corrections
+
+- `govulncheck` could not be counted as a Phase 10 pass. Its latest baseline
+  attempt was blocked by Windows sandbox `Access denied`; this is recorded as a
+  validation limitation rather than a vulnerability-free result.
+- Phase 9 documentation still described an empty production registry and no
+  findings API/UI. Phase 10 documentation was updated to reflect the ten rules,
+  retrieval API, frontend display, and current review limitations.
+
+### Tests and evidence
+
+- `gofmt -l .`: passed.
+- `go mod verify`: passed.
+- `go vet ./...`: passed.
+- With `WEBGUARD_TEST_DATABASE_URL` set,
+  `go test -p 1 ./... -count=1`: passed.
+- `go build ./cmd/api` and `go build ./cmd/migrate`: passed.
+- Production-rule tests covering deterministic registration, HTTPS
+  enforcement/downgrade, HSTS presence/syntax/max-age, final-response headers,
+  malformed bounded input, and sensitive disclosure evidence: passed.
+- Findings API and production-rule persistence tests: passed.
+- Frontend format, lint, type-check, 9 tests, build, and `npm audit`: passed;
+  audit reported 0 vulnerabilities.
+- Hostile-markup finding and transaction rendering tests: passed with no
+  injected script or image elements.
+- `docker compose config` and Compose image builds: passed.
+- Gitleaks: passed with no leaks.
+- `govulncheck`: not passed for Phase 10; latest baseline attempt blocked by
+  Windows sandbox `Access denied`.
+- Hosted CI and human review: not completed.
+- A dedicated AI-assisted security review found no medium, high, or critical
+  security defects; separate human review remains pending.

@@ -44,6 +44,7 @@ func newRouter(
 		mux.HandleFunc("GET /api/v1/targets/{targetId}/scans", scanHandler.ListForTarget)
 		mux.HandleFunc("GET /api/v1/scans/{scanId}", scanHandler.Get)
 		mux.HandleFunc("GET /api/v1/scans/{scanId}/transactions", scanHandler.Transactions)
+		mux.HandleFunc("GET /api/v1/scans/{scanId}/findings", scanHandler.Findings)
 	}
 	return withRequestID(mux)
 }

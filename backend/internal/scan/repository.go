@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/webguard-auditor/webguard-auditor/backend/internal/findings"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/target"
 )
 
@@ -291,6 +292,80 @@ func (repository *Repository) ListTransactions(ctx context.Context, scanPublicID
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("list HTTP transactions: %w", err)
+	}
+	return results, nil
+}
+
+func (repository *Repository) ListFindings(ctx context.Context, scanPublicID uuid.UUID) ([]findings.Finding, error) {
+	if scanPublicID == uuid.Nil {
+		return nil, ErrInvalid
+	}
+	var scanID int64
+	if err := repository.pool.QueryRow(
+		ctx,
+		`SELECT id FROM scans WHERE public_id = $1`,
+		scanPublicID.String(),
+	).Scan(&scanID); errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	} else if err != nil {
+		return nil, fmt.Errorf("retrieve scan for findings: %w", err)
+	}
+
+	const query = `
+		SELECT id, public_id::text, scan_id, sequence, rule_id, rule_version,
+			title, category, severity, confidence, affected_url, evidence,
+			explanation, impact, remediation, reference_urls, created_at
+		FROM findings
+		WHERE scan_id = $1
+		ORDER BY sequence, id`
+	rows, err := repository.pool.Query(ctx, query, scanID)
+	if err != nil {
+		return nil, fmt.Errorf("list findings: %w", err)
+	}
+	defer rows.Close()
+	results := make([]findings.Finding, 0)
+	for rows.Next() {
+		var (
+			result         findings.Finding
+			publicIDText   string
+			evidenceJSON   []byte
+			referencesJSON []byte
+		)
+		if err := rows.Scan(
+			&result.ID,
+			&publicIDText,
+			&result.ScanID,
+			&result.Sequence,
+			&result.RuleID,
+			&result.RuleVersion,
+			&result.Title,
+			&result.Category,
+			&result.Severity,
+			&result.Confidence,
+			&result.AffectedURL,
+			&evidenceJSON,
+			&result.Explanation,
+			&result.Impact,
+			&result.Remediation,
+			&referencesJSON,
+			&result.CreatedAt,
+		); err != nil {
+			return nil, fmt.Errorf("list findings: %w", err)
+		}
+		result.PublicID, err = uuid.Parse(publicIDText)
+		if err != nil {
+			return nil, errors.New("database returned an invalid finding public ID")
+		}
+		if err := json.Unmarshal(evidenceJSON, &result.Evidence); err != nil {
+			return nil, errors.New("database returned invalid finding evidence")
+		}
+		if err := json.Unmarshal(referencesJSON, &result.References); err != nil {
+			return nil, errors.New("database returned invalid finding references")
+		}
+		results = append(results, result)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list findings: %w", err)
 	}
 	return results, nil
 }

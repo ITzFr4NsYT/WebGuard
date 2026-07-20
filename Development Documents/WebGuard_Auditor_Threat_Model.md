@@ -388,8 +388,9 @@ The scanner may exhaust:
 Implemented; human review pending. Per-request limits are supplemented by a
 scan-wide deadline, five-redirect cap, canonical loop detection, cancellation,
 response cleanup, panic recovery, and bounded process-local concurrency. Phase
-9 also bounds finding fields, evidence item counts, and encoded JSON size before
-persistence. A distributed deployment will require shared queue controls.
+10 production rules retain the finding field, evidence-item, and encoded JSON
+bounds before persistence and bound malformed header interpretation. A
+distributed deployment will require shared queue controls.
 
 ### TM-007 — Stored cross-site scripting
 
@@ -425,11 +426,11 @@ An attacker may execute code in the browser of an analyst reviewing the scan.
 
 **Status**
 
-Implemented; human review pending. React renders Phase 8 response metadata as
-text, while Phase 9 clones rule inputs and validates, strips control characters
-from, and bounds finding fields and evidence before persistence. No findings API
-or findings UI exists yet. Manual rendering review and a production CSP remain
-pending.
+Implemented; human review pending. React renders transaction metadata and Phase
+10 findings as text. Rule inputs are cloned, and finding fields/evidence are
+validated, control-stripped, bounded, and redacted before persistence.
+Hostile script- and image-like transaction and finding values remain inert in
+frontend tests. Manual rendering review and a production CSP remain pending.
 
 ### TM-008 — Log injection
 
@@ -462,11 +463,11 @@ An attacker may forge log entries, corrupt log formatting, or hide malicious act
 **Status**
 
 Implemented; human review pending. Logs contain generated IDs, status, duration,
-and fixed event names rather than target-controlled response fields. Phase 9
-removes control characters from findings, redacts secret-like evidence, and
-maps evaluator errors and panics to stable failures without exposing the rule's
-raw error. Logging controls must be revisited when real rules and reports are
-added.
+and fixed event names rather than target-controlled response fields. Phase 10
+production rules use the existing control removal and secret-like evidence
+redaction boundary, and evaluator failures do not expose raw errors. Logging
+controls must be revisited when reports are added; manual review remains
+pending.
 
 ### TM-009 — Sensitive cookie or token disclosure
 
@@ -506,9 +507,10 @@ Sensitive tokens could be exposed through:
 
 Implemented for scan and finding persistence; human review pending. Cookie,
 authentication, API-key, token, secret, and password-like finding evidence is
-redacted; response bodies and URL query values are omitted. Migration 3 adds
-bounded immutable finding rows. Reports remain unimplemented and are a later
-threat-model checkpoint.
+redacted; response bodies and URL query values are omitted. Phase 10 disclosure
+rules have sensitive-value regression coverage, and the findings API returns
+only the validated persisted model. Reports remain unimplemented and are a
+later threat-model checkpoint.
 
 ### TM-010 — SQL injection
 
@@ -542,7 +544,8 @@ An attacker may read, modify, or delete application data.
 Implemented for current repositories; human review pending. Target, scan,
 transaction, and finding writes use pgx positional parameters, constrained
 identifiers, PostgreSQL integration tests through migration 3, and static
-analysis.
+analysis. Phase 10 finding retrieval and production-rule persistence are
+covered by repository/API tests.
 
 ### TM-011 — CSV formula injection
 
@@ -683,7 +686,9 @@ An attacker gains information useful for further attacks.
 Implemented for current target and scan paths; human review pending. Stable
 envelopes and persisted scan categories omit dependency, URL, address,
 database, panic, and raw rule-evaluation details. Rule errors are reduced to a
-fixed category plus validated rule ID/version. No findings API exists yet.
+fixed category plus validated rule ID/version. The Phase 10 findings GET API
+uses sanitised not-found, malformed-ID, and internal-error responses; manual
+review remains pending.
 
 ### TM-015 — Vulnerable or compromised dependencies
 
@@ -717,7 +722,11 @@ An attacker may compromise the application, build process, or deployment artefac
 
 **Status**
 
-Planned
+Implemented; human review and hosted verification remain pending. Lock files,
+pinned build inputs, local module verification, frontend audit, and Gitleaks
+checks are present. Phase 10's latest `govulncheck` baseline attempt was blocked
+by Windows sandbox `Access denied` and is not a pass. Container vulnerability
+scanning also remains unconfigured, so this threat is not Mitigated.
 
 ### TM-016 — Insecure AI-generated code
 
@@ -752,11 +761,12 @@ Security weaknesses may be introduced more quickly and accepted without adequate
 
 **Status**
 
-Ongoing; Phase 9 human review pending. The rules and findings foundation has
-focused deterministic, malformed-input, redaction, panic/failure, immutable-row,
-and atomic rollback tests plus AI-assisted review record SR-026-01. This does
-not replace required human review. Phase 10 is gated to a new explicitly
-assigned session after that review.
+Ongoing; Phase 10 human review pending. The production rules, findings
+persistence/API, and hostile-markup UI have focused deterministic,
+malformed-input, redaction, persistence, error-path, and inert-rendering tests
+plus AI-assisted record SR-026-02. This does not replace required human review.
+The normal phase-transition requirement remains; Phase 11 will proceed
+immediately only under explicit user override, which is not review evidence.
 
 ## 8. Security Assumptions
 

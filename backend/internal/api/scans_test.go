@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/webguard-auditor/webguard-auditor/backend/internal/findings"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/scan"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/target"
 )
@@ -23,6 +24,7 @@ type apiScanStoreStub struct {
 	get          func(context.Context, uuid.UUID) (scan.Scan, error)
 	list         func(context.Context, uuid.UUID) ([]scan.Scan, error)
 	transactions func(context.Context, uuid.UUID) ([]scan.HTTPTransaction, error)
+	findings     func(context.Context, uuid.UUID) ([]findings.Finding, error)
 }
 
 func (stub apiScanStoreStub) GetByPublicID(ctx context.Context, id uuid.UUID) (scan.Scan, error) {
@@ -35,6 +37,10 @@ func (stub apiScanStoreStub) ListByTargetPublicID(ctx context.Context, id uuid.U
 
 func (stub apiScanStoreStub) ListTransactions(ctx context.Context, id uuid.UUID) ([]scan.HTTPTransaction, error) {
 	return stub.transactions(ctx, id)
+}
+
+func (stub apiScanStoreStub) ListFindings(ctx context.Context, id uuid.UUID) ([]findings.Finding, error) {
+	return stub.findings(ctx, id)
 }
 
 type apiScanRunnerFunc func(context.Context, uuid.UUID) (scan.Scan, error)
@@ -72,7 +78,7 @@ func TestScanCreateReturnsPersistedResult(t *testing.T) {
 	}
 }
 
-func TestScanListGetAndTransactions(t *testing.T) {
+func TestScanListGetTransactionsAndFindings(t *testing.T) {
 	targetID := uuid.New()
 	scanID := uuid.New()
 	item := completeAPIScan(scanID, targetID)
@@ -118,6 +124,20 @@ func TestScanListGetAndTransactions(t *testing.T) {
 				ResponseTimestamp: timestamp,
 			},
 		}, nil
+	}
+	findingID := uuid.New()
+	store.findings = func(_ context.Context, id uuid.UUID) ([]findings.Finding, error) {
+		if id != scanID {
+			t.Fatalf("ListFindings() id = %s", id)
+		}
+		return []findings.Finding{{
+			PublicID: findingID, Sequence: 3, RuleID: "headers.test", RuleVersion: "1.0.0",
+			Title: "Hostile evidence", Category: "headers", Severity: findings.SeverityHigh,
+			Confidence: findings.ConfidenceHigh, AffectedURL: "https://example.com/final",
+			Evidence:    map[string]string{"value": `<script>alert("finding")</script>`},
+			Explanation: "Explanation", Impact: "Impact", Remediation: "Remediation",
+			References: []string{"https://example.com/reference"}, CreatedAt: timestamp,
+		}}, nil
 	}
 	router := testScanRouter(store, defaultAPIScanRunner(), io.Discard)
 
@@ -166,6 +186,20 @@ func TestScanListGetAndTransactions(t *testing.T) {
 			t.Fatalf("invalid address was not encoded as null: %#v", body.Transactions[1])
 		}
 	})
+
+	t.Run("findings", func(t *testing.T) {
+		response := serve(router, http.MethodGet, "/api/v1/scans/"+scanID.String()+"/findings")
+		if response.Code != http.StatusOK {
+			t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
+		}
+		var body findingListResponse
+		decodeResponse(t, response, &body)
+		if len(body.Findings) != 1 || body.Findings[0].PublicID != findingID.String() ||
+			body.Findings[0].Sequence != 3 || body.Findings[0].RuleID != "headers.test" ||
+			body.Findings[0].Evidence["value"] != `<script>alert("finding")</script>` {
+			t.Fatalf("body = %#v", body)
+		}
+	})
 }
 
 func TestScanRoutesRejectInvalidIdentifiers(t *testing.T) {
@@ -180,6 +214,7 @@ func TestScanRoutesRejectInvalidIdentifiers(t *testing.T) {
 		{"list malformed target", "/api/v1/targets/not-a-uuid/scans", "INVALID_TARGET_ID"},
 		{"get malformed scan", "/api/v1/scans/not-a-uuid", "INVALID_SCAN_ID"},
 		{"transactions malformed scan", "/api/v1/scans/not-a-uuid/transactions", "INVALID_SCAN_ID"},
+		{"findings malformed scan", "/api/v1/scans/not-a-uuid/findings", "INVALID_SCAN_ID"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			method := http.MethodGet
@@ -274,6 +309,22 @@ func TestScanGetListAndTransactionFailures(t *testing.T) {
 				}
 			},
 		},
+		{
+			name: "findings scan not found", path: "/api/v1/scans/" + scanID.String() + "/findings",
+			mutate: func(store *apiScanStoreStub) {
+				store.findings = func(context.Context, uuid.UUID) ([]findings.Finding, error) {
+					return nil, scan.ErrNotFound
+				}
+			},
+		},
+		{
+			name: "findings internal error", path: "/api/v1/scans/" + scanID.String() + "/findings",
+			mutate: func(store *apiScanStoreStub) {
+				store.findings = func(context.Context, uuid.UUID) ([]findings.Finding, error) {
+					return nil, errors.New("database password=secret")
+				}
+			},
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -283,6 +334,8 @@ func TestScanGetListAndTransactionFailures(t *testing.T) {
 			wantStatus, wantCode := http.StatusNotFound, "SCAN_NOT_FOUND"
 			if test.name == "transactions unavailable" {
 				wantStatus, wantCode = http.StatusServiceUnavailable, "SCAN_UNAVAILABLE"
+			} else if test.name == "findings internal error" {
+				wantStatus, wantCode = http.StatusInternalServerError, "INTERNAL_ERROR"
 			}
 			assertAPIError(t, response, wantStatus, wantCode)
 		})
@@ -296,6 +349,7 @@ func TestScanEmptyListsEncodeAsArrays(t *testing.T) {
 	for _, path := range []string{
 		"/api/v1/targets/" + targetID + "/scans",
 		"/api/v1/scans/" + scanID + "/transactions",
+		"/api/v1/scans/" + scanID + "/findings",
 	} {
 		response := serve(router, http.MethodGet, path)
 		if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "[]") {
@@ -314,6 +368,9 @@ func defaultAPIScanStore() apiScanStoreStub {
 		},
 		transactions: func(context.Context, uuid.UUID) ([]scan.HTTPTransaction, error) {
 			return []scan.HTTPTransaction{}, nil
+		},
+		findings: func(context.Context, uuid.UUID) ([]findings.Finding, error) {
+			return []findings.Finding{}, nil
 		},
 	}
 }

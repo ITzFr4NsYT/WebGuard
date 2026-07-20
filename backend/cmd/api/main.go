@@ -63,7 +63,7 @@ func main() {
 		logger.Error("scanner redirect configuration rejected")
 		os.Exit(1)
 	}
-	ruleRegistry, err := rules.NewRegistry()
+	ruleRegistry, err := rules.NewRegistry(rules.ProductionRules()...)
 	if err != nil {
 		logger.Error("rule registry configuration rejected")
 		os.Exit(1)

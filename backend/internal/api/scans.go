@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/webguard-auditor/webguard-auditor/backend/internal/findings"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/scan"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/target"
 )
@@ -16,6 +17,7 @@ type scanStore interface {
 	GetByPublicID(context.Context, uuid.UUID) (scan.Scan, error)
 	ListByTargetPublicID(context.Context, uuid.UUID) ([]scan.Scan, error)
 	ListTransactions(context.Context, uuid.UUID) ([]scan.HTTPTransaction, error)
+	ListFindings(context.Context, uuid.UUID) ([]findings.Finding, error)
 }
 
 type scanRunner interface {
@@ -65,6 +67,28 @@ type transactionResponse struct {
 
 type transactionListResponse struct {
 	Transactions []transactionResponse `json:"transactions"`
+}
+
+type findingResponse struct {
+	PublicID    string              `json:"publicId"`
+	Sequence    int                 `json:"sequence"`
+	RuleID      string              `json:"ruleId"`
+	RuleVersion string              `json:"ruleVersion"`
+	Title       string              `json:"title"`
+	Category    string              `json:"category"`
+	Severity    findings.Severity   `json:"severity"`
+	Confidence  findings.Confidence `json:"confidence"`
+	AffectedURL string              `json:"affectedUrl"`
+	Evidence    map[string]string   `json:"evidence"`
+	Explanation string              `json:"explanation"`
+	Impact      string              `json:"impact"`
+	Remediation string              `json:"remediation"`
+	References  []string            `json:"references"`
+	CreatedAt   time.Time           `json:"createdAt"`
+}
+
+type findingListResponse struct {
+	Findings []findingResponse `json:"findings"`
 }
 
 func NewScanHandler(store scanStore, runner scanRunner, logger *slog.Logger) *ScanHandler {
@@ -162,6 +186,30 @@ func (handler *ScanHandler) Transactions(w http.ResponseWriter, request *http.Re
 		})
 	}
 	writeJSON(w, http.StatusOK, transactionListResponse{Transactions: response})
+}
+
+func (handler *ScanHandler) Findings(w http.ResponseWriter, request *http.Request) {
+	scanID, ok := parseUUIDPath(w, request, "scanId", "INVALID_SCAN_ID", "Scan identifier is invalid")
+	if !ok {
+		return
+	}
+	results, err := handler.store.ListFindings(request.Context(), scanID)
+	if err != nil {
+		handler.writeScanError(w, request, err)
+		return
+	}
+	response := make([]findingResponse, 0, len(results))
+	for _, result := range results {
+		response = append(response, findingResponse{
+			PublicID: result.PublicID.String(), Sequence: result.Sequence,
+			RuleID: result.RuleID, RuleVersion: result.RuleVersion, Title: result.Title,
+			Category: result.Category, Severity: result.Severity, Confidence: result.Confidence,
+			AffectedURL: result.AffectedURL, Evidence: result.Evidence,
+			Explanation: result.Explanation, Impact: result.Impact, Remediation: result.Remediation,
+			References: result.References, CreatedAt: result.CreatedAt,
+		})
+	}
+	writeJSON(w, http.StatusOK, findingListResponse{Findings: response})
 }
 
 func (handler *ScanHandler) writeScanError(w http.ResponseWriter, request *http.Request, err error) {

@@ -227,7 +227,8 @@ Implemented in code and tests pending manual review.
 - **Requirements and threats:** SR-002, SR-011, SR-013, SR-014, SR-016–SR-019,
   SR-025–SR-028, TM-006–TM-010, TM-014, TM-016
 - **Review type:** AI-assisted Phase 9 security review record; separate human
-  review remains required before Phase 10 and before Verified status
+  review remains required before Verified status. Phase 10 subsequently
+  proceeded under explicit user override, not as evidence that review occurred.
 
 ### Review focus
 
@@ -284,12 +285,105 @@ rule, findings API, findings frontend, report, scoring behavior, or
   secret scan remains required.
 - The immutable trigger blocks updates but deletion still follows scan/target
   lifecycle cascades; this is retention behavior, not append-only archival.
-- The production empty registry intentionally creates no findings. Phase 10
-  must add the first real rules only in a new explicitly assigned session after
-  Phase 9 review.
+- The Phase 9 production empty registry intentionally created no findings. The
+  normal transition required a new explicitly assigned session after Phase 9
+  review; Phase 10 subsequently proceeded under explicit user override, which
+  did not satisfy that review requirement.
 
 ### Status
 
 Phase 9 implementation and automated verification are complete. The linked
 requirements remain Implemented or Ongoing, not Verified, and the linked
 threats remain pending human review. No commit was created.
+
+---
+
+## SR-026-02 — Phase 10 Production Rules and Findings Display
+
+- **Date:** 2026-07-20
+- **Baseline commit:** `d572a6f`
+- **Scope:** `backend/internal/rules/production.go`,
+  `backend/internal/rules/production_test.go`, `backend/internal/scan/`,
+  `backend/internal/api/scans.go`, `backend/internal/api/router.go`,
+  `frontend/src/api/client.ts`, and `frontend/src/features/scans/`
+- **Requirements and threats:** SR-002, SR-011–SR-019, SR-025–SR-028,
+  TM-005–TM-010, TM-014–TM-016
+- **Review type:** AI-assisted Phase 10 implementation record; separate human
+  review remains required before Verified or Mitigated status
+
+### Review focus
+
+- Deterministic registration of ten bounded, defensive production rules
+- HTTPS enforcement and redirect downgrade interpretation
+- HSTS presence, syntax, and max-age parsing
+- X-Content-Type-Options, Referrer-Policy, and X-Frame-Options interpretation
+- Server and X-Powered-By disclosure evidence and redaction
+- Use of the final transaction for response-header rules
+- Parameterised retrieval and deterministic ordering of persisted findings
+- Sanitised findings API errors and inert frontend rendering of hostile markup
+
+### Result
+
+Phase 10 registers ten production rules: HTTPS enforcement/downgrade, HSTS
+presence/syntax/max-age, X-Content-Type-Options, Referrer-Policy,
+X-Frame-Options, Server, and X-Powered-By. Findings continue through the Phase 9
+validation/redaction boundary and atomic persistence path.
+
+A dedicated AI-assisted security review of the complete uncommitted Phase 10
+diff found no medium, high, or critical security defects. It confirmed passive
+rule behavior, parameterised SQL, bounded/redacted evidence, sanitised API
+errors, and inert React text rendering. This result does not replace the
+required human review.
+
+`GET /api/v1/scans/{scanId}/findings` returns persisted findings, and the
+frontend retrieves and displays their severity, confidence, rule identity,
+evidence, explanation, impact, remediation, and references. API and React tests
+cover hostile script- and image-like values; React renders those values inertly.
+
+### Verification evidence
+
+- `TestProductionRulesAreDeterministicAndValid`
+- `TestProductionTransportRules`
+- `TestHSTSProductionRules`
+- `TestFinalResponseHeaderRules`
+- `TestHeaderRulesUseOnlyFinalTransactionAndBoundMalformedInput`
+- `TestScanListGetTransactionsAndFindings`
+- `TestScanRepositoryIntegration` production-rule finding persistence coverage
+- Frontend scan integration test with hostile finding markup rendered inertly
+- Frontend findings loading, empty, and error-state tests
+- `gofmt -l .`, `go mod verify`, `go vet ./...`, and
+  `WEBGUARD_TEST_DATABASE_URL` `go test -p 1 ./... -count=1`: passed
+- API and migrate builds: passed
+- Frontend format, lint, type-check, 9 tests, build, and `npm audit`: passed;
+  audit reported 0 vulnerabilities
+- `docker compose config` and Compose image builds: passed
+- Gitleaks: passed with no leaks
+
+### Residual risks and boundaries
+
+- Human review is pending. Automated and AI-assisted evidence does not satisfy
+  the manual-review requirement for Verified or Mitigated status.
+- Rule findings are configuration signals, not proof of exploitability or a
+  complete assessment. Header semantics can require deployment context and may
+  produce false positives or false negatives.
+- HSTS is evaluated only for HTTPS final responses. Header rules use the final
+  bounded transaction and do not execute browser behavior or inspect page
+  content.
+- Server and X-Powered-By findings report disclosure only; they do not infer
+  vulnerability from a product or version string.
+- Reports, exports, scoring, authentication, tenant isolation, rate limiting,
+  and SR-022 report generation remain unimplemented.
+- Hosted CI has not run.
+- `govulncheck` is not a Phase 10 pass. Its latest baseline attempt was blocked
+  by Windows sandbox `Access denied`, so vulnerability-analysis evidence
+  remains incomplete for this phase.
+- The normal phase-transition note remains: security-sensitive work should
+  receive human review before the next phase. Phase 11 will proceed immediately
+  only under explicit user override, which is not review evidence.
+
+### Status
+
+Phase 10 implementation and recorded automated validation are complete.
+Relevant controls remain Implemented or Ongoing, not Verified, and relevant
+threats remain Implemented or Ongoing, not Mitigated, pending manual review and
+the documented validation gaps.

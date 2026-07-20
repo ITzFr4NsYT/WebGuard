@@ -5,17 +5,17 @@
 - **Date:** 2026-07-20
 - **Agent or model:** GPT-5.6 Sol
 - **Branch:** `master`
-- **Latest commit:** `66888ad` — Phase 6 HTTP client baseline; Phases 7–9 work is uncommitted
-- **Session objective:** Implement Phase 9 — deterministic rules engine foundation and finding persistence.
+- **Baseline commit:** `d572a6f`
+- **Session objective:** Document completed Phase 10 — production header and transport rules plus findings retrieval/display.
 
 ## 2. Current Project Status
 
-- **Current development area:** Versioned rules engine and immutable finding persistence
-- **Current objective:** Deterministic rule execution, bounded/redacted findings, atomic persistence, tests, and security evidence
+- **Current development area:** Production rules and findings presentation
+- **Current objective:** Ten bounded production checks, persisted findings retrieval, safe frontend display, tests, and security evidence
 - **Objective status:** Complete
-- **Last completed objective:** Phase 9 — Rules Engine Foundation
-- **Next recommended objective:** Phase 10 — Basic Header and Transport Checks, only in a new assigned session after Phase 9 human review
-- **Overall repository state:** Operational target and synchronous scan workflows plus a deterministic versioned rules foundation and constrained immutable finding persistence; production intentionally registers no rules
+- **Last completed objective:** Phase 10 — Basic Header and Transport Checks
+- **Next assigned objective:** Phase 11 under explicit user override; preserve the normal human-review phase gate and do not treat the override as verification evidence
+- **Overall repository state:** Operational target and synchronous scan workflows, ten production header/transport rules, constrained immutable finding persistence, a findings GET API, and safe frontend findings display
 
 ## 3. Repository State
 
@@ -41,13 +41,20 @@
 - Bounded finding model with required evidence, severity/confidence types, URL minimisation, control-character removal, and secret-like evidence redaction.
 - Migration 3 `findings` table with rule-version preservation, database constraints, and update rejection for historical rows.
 - Atomic persistence of transactions, findings, and terminal scan state.
-- Explicit empty production registry: scans currently produce no findings.
+- Deterministic ten-rule production registry covering HTTPS
+  enforcement/downgrade, HSTS presence/syntax/max-age,
+  X-Content-Type-Options, Referrer-Policy, X-Frame-Options, Server, and
+  X-Powered-By.
+- Ordered persisted findings retrieval through
+  `GET /api/v1/scans/{scanId}/findings`.
+- Frontend findings loading, error, empty, and detail display with inert
+  rendering of hostile values.
 
 ### Components not implemented
 
-- Header/transport and all other concrete rules, findings API/UI,
-  authentication and tenant isolation, rate limiting, exports, reports,
-  comparison, background/distributed workers, and demo target.
+- Additional advanced rules, authentication and tenant isolation, rate
+  limiting, exports, reports, comparison, background/distributed workers, and
+  demo target.
 
 ### Application entry points
 
@@ -58,7 +65,7 @@
 ### Local service layout
 
 - Frontend: `127.0.0.1:5173`; proxies `/health` and `/api` to the backend inside Compose.
-- Backend: `127.0.0.1:8080`; serves health, target, scan, and transaction endpoints.
+- Backend: `127.0.0.1:8080`; serves health, target, scan, transaction, and finding endpoints.
 - PostgreSQL: `127.0.0.1:5432`; readiness dependency for the backend.
 
 ## 4. Work Completed
@@ -103,6 +110,14 @@
   endpoint, or findings UI was added.
 - Added Phase 9 unit, service, and PostgreSQL integration coverage and review
   record SR-026-01. Human review remains pending.
+- Added ten Phase 10 production header/transport rules with deterministic,
+  bounded, final-transaction evaluation and focused test coverage.
+- Added production-rule finding persistence evidence and ordered findings
+  retrieval through the versioned GET API.
+- Added frontend findings display and tests proving hostile script- and
+  image-like finding values remain inert.
+- Recorded Phase 10 validation and AI-assisted review SR-026-02 without
+  promoting any requirement to Verified or threat to Mitigated.
 
 ## 5. Architecture and Security Decisions
 
@@ -137,7 +152,8 @@
   and revalidates every hop before invoking it, with a hard maximum of five.
 - Responses are collected within configured header/body limits under an overall deadline and closed before the client returns.
 - Rules execute after bounded scan collection against a deep copy of the
-  transaction headers. Production has an explicit empty registry until Phase 10.
+  transaction headers. Production registers ten deterministic passive
+  header/transport rules.
 - Finding construction is the mandatory validation/redaction boundary. Rule ID,
   version, evidence, explanation, impact, remediation, and references are
   required; values are bounded before database access.
@@ -146,6 +162,11 @@
   transactions and terminal scan state.
 - Historical finding rows reject updates. Existing cascade deletion remains the
   target/scan retention behavior and is not an append-only archive guarantee.
+- Header rules inspect only the final bounded transaction; HSTS rules apply only
+  to HTTPS final responses. HTTPS downgrade analysis uses recorded redirect
+  metadata.
+- Finding API errors use the existing sanitised envelope, and React renders
+  finding values as text without raw HTML.
 
 ## 6. Database and Migration State
 
@@ -169,6 +190,7 @@
 | GET | `/api/v1/targets/{targetId}/scans` | Implemented and tested | Lists scans for a target |
 | GET | `/api/v1/scans/{scanId}` | Implemented and tested | Retrieves a scan by public UUID |
 | GET | `/api/v1/scans/{scanId}/transactions` | Implemented and tested | Retrieves ordered redirect/HTTP transactions |
+| GET | `/api/v1/scans/{scanId}/findings` | Implemented and tested | Retrieves ordered persisted security findings |
 
 Errors use `error.code`, `error.message`, and `error.requestId`; internal
 dependency details are not returned.
@@ -179,8 +201,10 @@ dependency details are not returned.
 - `frontend/src/features/targets/` contains the accessible form and plain-text target list.
 - `frontend/src/api/client.ts` handles the versioned API and safe error fallbacks.
 - `frontend/src/features/scans/` contains the scan action and plain-text result/transaction views.
-- `frontend/src/App.test.tsx` contains 8 tests, including safe scan failures and
-  hostile script-like transaction data rendered inertly.
+- `frontend/src/features/scans/ScanResults.tsx` renders persisted finding
+  details, evidence, and references as text.
+- The frontend suite contains 9 tests, including safe findings failures and
+  hostile script/image-like transaction and finding data rendered inertly.
 
 ## 9. Tests and Validation
 
@@ -188,25 +212,25 @@ dependency details are not returned.
 | --- | --- | --- |
 | `gofmt -l .` | Passed | No unformatted backend files |
 | `go vet ./...` | Passed | No findings |
-| `go test ./...` | Passed | Uncached PostgreSQL-backed API, configuration, URL, migration, and CRUD repository tests |
+| `go test -p 1 ./... -count=1` with `WEBGUARD_TEST_DATABASE_URL` | Passed | Serial uncached complete backend suite, including PostgreSQL integration |
 | `go build ./cmd/api` | Passed | Local backend build |
 | `go build ./cmd/migrate` | Passed | Dedicated migration binary build |
 | `go mod verify` | Passed | All modules verified |
-| `go run golang.org/x/vuln/cmd/govulncheck@latest ./...` | Passed | No vulnerabilities found |
+| `govulncheck` | Blocked | Not a Phase 10 pass; latest baseline attempt failed with Windows sandbox `Access denied` |
 | `TestNormaliseURL` / `TestNewCreateParams` | Passed | URL schemes, credentials, hosts, controls, length, fragments, IDNA, and canonicalisation |
 | Target API tests | Passed | CRUD routes, body bounds, authorisation, request IDs, and sanitised dependency failures |
 | `TestPhase2Database` | Passed | Migration up/down/up, create/list/retrieve/delete, public IDs, not-found behavior, and authorisation constraints |
 | `npm run format:check` | Passed | Prettier |
 | `npm run lint` | Passed | ESLint, zero warnings |
 | `npm run typecheck` | Passed | TypeScript project build |
-| `npm test` | Passed | 8 tests |
+| `npm test` | Passed | 9 tests |
 | `npm run build` | Passed | Vite production build |
 | `npm audit --audit-level=high` | Passed | 0 vulnerabilities |
 | `docker compose config --quiet` | Passed | Compose configuration valid |
 | `docker compose up --build --detach` | Passed | Migration completed; frontend, backend, and PostgreSQL started |
 | Compose migration service | Passed | Exited 0 before API startup; migration version 3 current |
 | Compose health checks | Passed | PostgreSQL, backend, and frontend healthy |
-| Gitleaks | Not run | Tool unavailable in the Phase 9 session; hosted-CI or manual scan remains required |
+| Gitleaks | Passed | No leaks found in the Phase 10 scan |
 | Target API proxy exercise | Passed | Created, listed, retrieved, and deleted a target; fragment/casing normalisation confirmed |
 | Static no-network review | Passed | Target package contains no DNS resolver, dialer, or HTTP client |
 | Phase 4 focused tests | Passed | IPv4/IPv6 blocked categories, explicit range boundaries, mapped forms, malformed inputs, normalisation, metadata precedence, and public positives |
@@ -246,14 +270,22 @@ dependency details are not returned.
 | Final Phase 9 frontend suite | Passed | Format, lint, type-check, 8 tests, build, and npm audit with 0 vulnerabilities |
 | Final Phase 9 Compose checks | Passed | Compose configuration and all image builds passed |
 | Phase 9 IDE lint | Passed | No diagnostics |
+| Phase 10 production rules | Passed | Ten deterministic HTTPS, HSTS, and response-header rules; malformed-input, bounds, final-transaction, and redaction coverage |
+| Phase 10 findings persistence/API | Passed | Production-rule findings persisted and ordered GET API retrieval/error paths passed |
+| Phase 10 hostile-markup UI | Passed | Transaction and finding script/image-like values rendered inertly |
+| Final Phase 10 backend suite | Passed | Formatting, module verification, vet, serial uncached PostgreSQL-backed tests, and both command builds |
+| Final Phase 10 frontend suite | Passed | Format, lint, type-check, 9 tests, build, and audit with 0 vulnerabilities |
+| Final Phase 10 Compose checks | Passed | Compose configuration and image builds passed |
+| Final Phase 10 Gitleaks scan | Passed | No leaks found |
+| Phase 10 vulnerability analysis | Incomplete | `govulncheck` latest baseline attempt blocked by Windows sandbox `Access denied`; not counted as a pass |
 
 ### Checks not run
 
 - Hosted GitHub Actions: not run because no remote exists.
 - Container vulnerability scan: not configured in baseline CI and not run locally.
 - End-to-end browser automation: not configured; the scan workflow was exercised through the live API and covered by React integration tests.
-- Gitleaks: not run in Phase 9 because the tool was unavailable; run it manually
-  or in hosted CI before review is closed.
+- Phase 10 `govulncheck`: latest baseline attempt was blocked by Windows sandbox
+  `Access denied`; rerun in a suitable environment before review is closed.
 
 ## 10. Dependencies and Configuration
 
@@ -301,29 +333,34 @@ dependency details are not returned.
   failure-isolation, and process-local concurrency evidence.
 - Authentication, tenant isolation, shared/distributed concurrency, and
   rate-limiting controls remain deferred or planned for later phases.
-- Phase 9 controls remain Implemented or Ongoing, not Verified or Mitigated,
+- Phase 10 controls remain Implemented or Ongoing, not Verified or Mitigated,
   because human review is pending.
-- The Phase 9 production registry is empty. No header/transport rules, findings
-  API/UI, reports, or SR-022 report generation exist yet.
-- Gitleaks was unavailable and was not run for Phase 9.
-- No commit was created for the current uncommitted Phases 7–9 work.
+- Phase 10 adds ten production rules and findings API/UI, but findings are
+  configuration signals that can require context and may produce false
+  positives or negatives. Reports and SR-022 report generation do not exist.
+- Hosted CI has not run. Phase 10 Gitleaks passed, but `govulncheck` did not:
+  its latest baseline attempt was blocked by Windows sandbox `Access denied`.
+- Baseline commit for Phase 10 is `d572a6f`; no Phase 10 commit was created.
 
 ## 12. Blockers and Incomplete Work
 
-No Phase 9 implementation blocker remains. Human review is the phase gate. The
-scanner and empty rules engine are integrated with the local API and database.
-The material release boundary is operational:
+No Phase 10 implementation blocker remains. Human review is the normal phase
+gate. The explicit user override authorises the immediate Phase 11 transition
+but does not satisfy review or verification requirements. The material release
+boundary is operational:
 without authentication and tenant controls, this build must remain loopback-only
 and must not be deployed publicly or on a shared network.
 
 ## 13. Recommended Next Actions
 
-1. Complete human review of the Phase 9 rules, finding validation/redaction,
-   migration 3, and atomic persistence diff using review SR-026-01.
-2. Run hosted CI when a remote is available; add container vulnerability
-   and Gitleaks scanning before release.
-3. Review and commit the uncommitted Phases 7–9 work only if explicitly requested.
-4. Begin Phase 10 only in a new explicitly assigned session after review.
+1. Begin the assigned Phase 11 work immediately under explicit user override,
+   while preserving the pending-human-review limitation in all security status.
+2. Complete human review of Phase 10 production rules, findings persistence/API,
+   and hostile-markup frontend rendering using review SR-026-02.
+3. Rerun `govulncheck` in an environment not blocked by the Windows sandbox and
+   run hosted CI when a remote is available; add container vulnerability
+   scanning before release.
+4. Review and commit Phase 10 only if explicitly requested.
 
 ## 14. Useful Commands
 
@@ -364,9 +401,10 @@ npm run build
 | Scan domain | `backend/internal/scan/` | Lifecycle service, redaction, concurrency, persistence, and tests |
 | Scan migration | `backend/migrations/00002_create_scans.sql` | Scan and HTTP transaction schema |
 | Finding domain | `backend/internal/findings/` | Bounded/redacted finding model and tests |
-| Rules engine | `backend/internal/rules/` | Versioned registry, deterministic executor, and tests |
+| Rules engine | `backend/internal/rules/` | Versioned registry, deterministic executor, ten production rules, and tests |
 | Findings migration | `backend/migrations/00003_create_findings.sql` | Constrained immutable finding schema |
-| Frontend workflow | `frontend/src/App.tsx`, `frontend/src/features/targets/`, `frontend/src/features/scans/` | Targets, scan actions, and safe results |
+| Findings API | `backend/internal/api/scans.go`, `backend/internal/api/router.go` | Ordered persisted findings retrieval and safe errors |
+| Frontend workflow | `frontend/src/App.tsx`, `frontend/src/features/targets/`, `frontend/src/features/scans/` | Targets, scan actions, transactions, and safe finding display |
 | Local environment | `docker-compose.yml` | Migration-gated local service stack |
 | CI | `.github/workflows/ci.yml` | Quality and security checks |
 | Traceability | `Development Documents/WebGuard_Auditor_Security_Traceability_Matrix.md` | Security evidence status |
@@ -388,6 +426,7 @@ npm run build
 - [x] Phase 7 redirect and SSRF evidence
 - [x] Phase 8 scan lifecycle, persistence, API, and frontend evidence
 - [x] Phase 9 rules engine, findings, migration 3, and review evidence
+- [x] Phase 10 production rules, findings API/UI, validation, and review evidence
 
 ## 17. Final Checklist
 
@@ -397,5 +436,5 @@ npm run build
 - [x] Failing attempts and corrections documented
 - [x] Security-sensitive decisions documented
 - [x] No known secrets or sensitive target data added
-- [x] Phase 10 gated to a new assigned session after review
-- [x] No Phase 9 commit created
+- [x] Normal human-review phase gate preserved; immediate Phase 11 transition documented as explicit user override
+- [x] No Phase 10 commit created

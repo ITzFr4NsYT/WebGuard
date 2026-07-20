@@ -31,3 +31,24 @@ export interface HTTPTransaction {
   crossHost: boolean
   httpsDowngrade: boolean
 }
+
+export type FindingSeverity = 'info' | 'low' | 'medium' | 'high' | 'critical'
+export type FindingConfidence = 'low' | 'medium' | 'high'
+
+export interface Finding {
+  publicId: string
+  sequence: number
+  ruleId: string
+  ruleVersion: string
+  title: string
+  category: string
+  severity: FindingSeverity
+  confidence: FindingConfidence
+  affectedUrl: string
+  evidence: Record<string, string>
+  explanation: string
+  impact: string
+  remediation: string
+  references: string[]
+  createdAt: string
+}

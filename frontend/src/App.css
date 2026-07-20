@@ -285,7 +285,8 @@ h1 {
 }
 
 .scan-history ul,
-.transaction-list {
+.transaction-list,
+.finding-list {
   display: grid;
   gap: 0.75rem;
   margin: 0;
@@ -317,13 +318,18 @@ h1 {
 
 .scan-history-button span:last-child,
 .transaction-url,
+.finding-url,
 .scan-summary dd,
-.header-list dd {
+.header-list dd,
+.finding-details dd,
+.finding-evidence dd,
+.finding-references li {
   overflow-wrap: anywhere;
 }
 
 .scan-result-heading,
-.transaction-heading {
+.transaction-heading,
+.finding-heading {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -354,28 +360,36 @@ h1 {
 }
 
 .scan-summary,
-.header-list {
+.header-list,
+.finding-details,
+.finding-evidence {
   display: grid;
   gap: 0.65rem;
   margin: 1rem 0;
 }
 
 .scan-summary div,
-.header-list div {
+.header-list div,
+.finding-details div,
+.finding-evidence div {
   display: grid;
   grid-template-columns: minmax(7rem, 0.35fr) minmax(0, 1fr);
   gap: 0.75rem;
 }
 
 .scan-summary dt,
-.header-list dt {
+.header-list dt,
+.finding-details dt,
+.finding-evidence dt {
   color: #91a69b;
   font-size: 0.78rem;
   font-weight: 700;
 }
 
 .scan-summary dd,
-.header-list dd {
+.header-list dd,
+.finding-details dd,
+.finding-evidence dd {
   margin: 0;
   color: #cedbd5;
   font-size: 0.85rem;
@@ -385,14 +399,17 @@ h1 {
   margin-top: 1rem;
 }
 
-.transaction-list > li {
+.transaction-list > li,
+.finding-list > li {
   padding: 1rem;
   border: 1px solid #2d3c35;
   border-radius: 0.55rem;
   background: #111815;
 }
 
-.transaction-list p {
+.transaction-list p,
+.finding-list p,
+.finding-references {
   color: #91a69b;
   font-size: 0.82rem;
 }
@@ -400,6 +417,36 @@ h1 {
 .transaction-heading span {
   color: #91a69b;
   font-size: 0.78rem;
+}
+
+.finding-list {
+  margin-bottom: 1.25rem;
+}
+
+.finding-list h5 {
+  margin-bottom: 0.5rem;
+  color: #cedbd5;
+}
+
+.finding-severity {
+  color: #91a69b;
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.finding-severity--high,
+.finding-severity--critical {
+  color: #ee8d78;
+}
+
+.finding-severity--medium {
+  color: #eac56b;
+}
+
+.finding-references {
+  margin-bottom: 0;
+  padding-left: 1.25rem;
 }
 
 .button-secondary {

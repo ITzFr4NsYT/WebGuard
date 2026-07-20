@@ -4,15 +4,18 @@ WebGuard Auditor is a defensive web security configuration auditing platform for
 authorised targets. The repository contains target registration and a bounded
 scan workflow: a Go API, React frontend, PostgreSQL, versioned migrations,
 syntax-only URL normalisation, IP/DNS destination validation, pinned outbound
-HTTP connections, fully revalidated manual redirects, and persisted scan
-transactions. Phase 9 adds a deterministic versioned rules engine and
-constrained, immutable finding persistence.
+HTTP connections, fully revalidated manual redirects, persisted scan
+transactions, and a deterministic versioned rules engine with constrained,
+immutable finding persistence. Phase 10 adds ten production header and
+transport rules plus findings retrieval and display.
 
 Scanning is available only for registered targets whose authorisation was
-confirmed. The production rule registry is intentionally empty: no header or
-transport rules execute and there is no findings API or UI yet. Authentication,
-exports, and reporting also remain later work, so this local-development
-prototype is not approved for public deployment.
+confirmed. Production scans evaluate HTTPS enforcement and downgrade behavior,
+HSTS presence, syntax, and max-age, X-Content-Type-Options, Referrer-Policy,
+X-Frame-Options, Server, and X-Powered-By. Persisted findings can be retrieved
+and displayed in the frontend. Authentication, exports, and reporting remain
+later work, so this local-development prototype is not approved for public
+deployment.
 
 ## Prerequisites
 
@@ -86,7 +89,7 @@ HTTP transaction metadata, including partial chains on safe failures. Response
 bodies and complete cookie/authentication values are never stored; sensitive
 headers are redacted and URL query values are omitted from scan records.
 
-## Rules and findings foundation
+## Rules and findings
 
 `backend/internal/rules` provides versioned rule metadata, deterministic
 registration/execution, cloned scan inputs, and safe evaluator failure handling.
@@ -98,9 +101,11 @@ evidence.
 Migration `00003_create_findings.sql` stores rule IDs and versions in constrained
 finding rows and rejects updates to historical findings. Scan completion writes
 transactions, findings, and terminal state atomically. The production registry
-is empty, so current scans produce no findings; Phase 10 will add the first
-header and transport rules only in a new assigned session after Phase 9 human
-review.
+contains ten deterministic Phase 10 rules covering HTTPS enforcement/downgrade,
+HSTS presence/syntax/max-age, X-Content-Type-Options, Referrer-Policy,
+X-Frame-Options, Server, and X-Powered-By. Findings use only bounded,
+minimised/redacted scan data; rule output remains subject to human
+interpretation and Phase 10 manual review is pending.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
@@ -112,6 +117,7 @@ review.
 | `GET` | `/api/v1/targets/{targetId}/scans` | List scans for a target |
 | `GET` | `/api/v1/scans/{scanId}` | Retrieve a scan result |
 | `GET` | `/api/v1/scans/{scanId}/transactions` | Retrieve ordered HTTP transactions |
+| `GET` | `/api/v1/scans/{scanId}/findings` | Retrieve ordered persisted security findings |
 
 Example registration:
 
@@ -221,16 +227,16 @@ explicitly local-only and must not be used for shared or hosted deployments.
 - [`SECURITY_REVIEW.md`](Development%20Documents/SECURITY_REVIEW.md)
 - [`HANDOFF.md`](Development%20Documents/HANDOFF.md)
 
-## Phase 9 verification status
+## Phase 10 verification status
 
-Go formatting, `go test ./...`, vet, API and migrate builds, module
-verification, and `govulncheck` passed with no vulnerabilities. Frontend
-format, lint, type-check, 8 tests, build, and `npm audit` passed with
-0 vulnerabilities. Compose configuration and image builds passed;
-`TestScanRepositoryIntegration` passed against PostgreSQL with migration 3; IDE
-lint reported no diagnostics.
+Against baseline commit `d572a6f`, the Go formatting check, `go mod verify`,
+`go vet ./...`, the serial uncached `WEBGUARD_TEST_DATABASE_URL` suite
+(`go test -p 1 ./... -count=1`), and both backend builds passed. Frontend
+format, lint, type-check, 9 tests, build, and `npm audit` passed with
+0 vulnerabilities. Compose configuration and image builds passed, and Gitleaks
+found no leaks.
 
-Gitleaks was unavailable and was not run for Phase 9. A hosted-CI or manual
-secret scan and human review remain pending. No Phase 9 control is claimed as
-Verified or Mitigated, SR-022 reports are not implemented, and no commit was
-created.
+`govulncheck` is not a Phase 10 pass. Its latest baseline attempt was blocked by
+a Windows sandbox `Access denied` error. Hosted CI and human review remain
+pending. No Phase 10 control is claimed as Verified or Mitigated, and SR-022
+report generation remains unimplemented.

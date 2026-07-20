@@ -1,5 +1,5 @@
 import type { CreateTargetInput, Target } from '../types/target'
-import type { HTTPTransaction, Scan } from '../types/scan'
+import type { Finding, HTTPTransaction, Scan } from '../types/scan'
 
 interface ErrorEnvelope {
   error?: {
@@ -107,6 +107,21 @@ export async function listScanTransactions(
     response,
   )
   return Array.isArray(payload.transactions) ? payload.transactions : []
+}
+
+export async function listScanFindings(
+  scanId: string,
+  signal?: AbortSignal,
+): Promise<Finding[]> {
+  const response = await fetch(
+    `/api/v1/scans/${encodeURIComponent(scanId)}/findings`,
+    {
+      headers: { Accept: 'application/json' },
+      signal,
+    },
+  )
+  const payload = await parseResponse<{ findings: Finding[] }>(response)
+  return Array.isArray(payload.findings) ? payload.findings : []
 }
 
 async function parseResponse<T>(response: Response): Promise<T> {

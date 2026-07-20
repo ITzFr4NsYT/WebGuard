@@ -1,13 +1,26 @@
-import type { HTTPTransaction, Scan } from '../../types/scan'
+import type { Finding, HTTPTransaction, Scan } from '../../types/scan'
 
 interface ScanResultsProps {
   scan: Scan
   transactions: HTTPTransaction[]
+  findings: Finding[]
   loading: boolean
+  findingsLoading: boolean
+  findingsError: string
 }
 
-export function ScanResults({ scan, transactions, loading }: ScanResultsProps) {
+export function ScanResults({
+  scan,
+  transactions,
+  findings,
+  loading,
+  findingsLoading,
+  findingsError,
+}: ScanResultsProps) {
   const orderedTransactions = [...transactions].sort(
+    (left, right) => left.sequence - right.sequence,
+  )
+  const orderedFindings = [...findings].sort(
     (left, right) => left.sequence - right.sequence,
   )
 
@@ -50,6 +63,66 @@ export function ScanResults({ scan, transactions, loading }: ScanResultsProps) {
           {scan.errorMessage}
         </div>
       ) : null}
+
+      <h4>Security findings</h4>
+      {findingsLoading ? (
+        <p className="empty-state">Loading findings…</p>
+      ) : findingsError ? (
+        <div className="form-error scan-error" role="alert">
+          {findingsError}
+        </div>
+      ) : orderedFindings.length === 0 ? (
+        <p className="empty-state">No security findings were recorded.</p>
+      ) : (
+        <ol className="finding-list">
+          {orderedFindings.map((finding) => (
+            <li key={finding.publicId}>
+              <div className="finding-heading">
+                <strong>{finding.title}</strong>
+                <span
+                  className={`finding-severity finding-severity--${finding.severity}`}
+                >
+                  {finding.severity}
+                </span>
+              </div>
+              <p className="finding-url">{finding.affectedUrl}</p>
+              <p>
+                {finding.category} · {finding.confidence} confidence ·{' '}
+                {finding.ruleId}@{finding.ruleVersion}
+              </p>
+              <dl className="finding-details">
+                <div>
+                  <dt>Explanation</dt>
+                  <dd>{finding.explanation}</dd>
+                </div>
+                <div>
+                  <dt>Impact</dt>
+                  <dd>{finding.impact}</dd>
+                </div>
+                <div>
+                  <dt>Remediation</dt>
+                  <dd>{finding.remediation}</dd>
+                </div>
+              </dl>
+              <h5>Evidence</h5>
+              <dl className="finding-evidence">
+                {Object.entries(finding.evidence).map(([name, value]) => (
+                  <div key={name}>
+                    <dt>{name}</dt>
+                    <dd>{value}</dd>
+                  </div>
+                ))}
+              </dl>
+              <h5>References</h5>
+              <ul className="finding-references">
+                {finding.references.map((reference) => (
+                  <li key={reference}>{reference}</li>
+                ))}
+              </ul>
+            </li>
+          ))}
+        </ol>
+      )}
 
       <h4>HTTP transactions</h4>
       {loading ? (

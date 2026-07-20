@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/database"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/findings"
+	"github.com/webguard-auditor/webguard-auditor/backend/internal/rules"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/target"
 )
 
@@ -74,18 +75,26 @@ func TestScanRepositoryIntegration(t *testing.T) {
 
 	finalURL := "https://other.example/final"
 	address := netip.MustParseAddr("203.0.113.30")
-	finding, err := findings.New("test.integration", "1.2.3", findings.Draft{
-		Title: "Integration finding", Category: "test", Severity: findings.SeverityHigh,
-		Confidence: findings.ConfidenceHigh, AffectedURL: finalURL + "?secret=removed",
-		Evidence:    map[string]string{"status": "302", "Set-Cookie": "session=secret"},
-		Explanation: "An integration finding explanation.", Impact: "An integration finding impact.",
-		Remediation: "An integration finding remediation.",
-		References:  []string{"https://example.com/reference?tracking=removed"},
-	})
+	registry, err := rules.NewRegistry(rules.ProductionRules()...)
 	if err != nil {
-		t.Fatalf("create finding: %v", err)
+		t.Fatalf("create production rule registry: %v", err)
 	}
-	finding.Sequence = 0
+	executor, err := rules.NewExecutor(registry)
+	if err != nil {
+		t.Fatalf("create production rule executor: %v", err)
+	}
+	productionFindings, err := executor.Execute(ctx, rules.EvaluationContext{
+		InitialURL: targetItem.NormalisedURL,
+		FinalURL:   finalURL,
+		Transactions: []rules.Transaction{{
+			Sequence: 0, RequestURL: finalURL, Method: http.MethodGet,
+			ResponseStatus: http.StatusFound, ResponseHeaders: http.Header{},
+			TLSUsed: true,
+		}},
+	})
+	if err != nil || len(productionFindings) < 2 {
+		t.Fatalf("execute production rules: findings=%d error=%v", len(productionFindings), err)
+	}
 	outcome := Outcome{
 		Status:          StatusFailed,
 		FinalURL:        finalURL,
@@ -108,7 +117,7 @@ func TestScanRepositoryIntegration(t *testing.T) {
 				CrossHost:         true,
 			},
 		},
-		Findings: []findings.Finding{finding},
+		Findings: productionFindings,
 	}
 	if err := repository.Finish(ctx, created.ID, outcome); err != nil {
 		t.Fatalf("Finish() error = %v", err)
@@ -147,20 +156,20 @@ func TestScanRepositoryIntegration(t *testing.T) {
 		transaction.Duration != time.Millisecond || !transaction.TLSUsed || !transaction.CrossHost {
 		t.Fatalf("transaction = %#v", transaction)
 	}
-	var (
-		storedRuleID, storedVersion, storedURL string
-		storedEvidence                         map[string]string
-	)
-	if err := pool.QueryRow(
-		ctx,
-		`SELECT rule_id, rule_version, affected_url, evidence FROM findings WHERE scan_id = $1`,
-		created.ID,
-	).Scan(&storedRuleID, &storedVersion, &storedURL, &storedEvidence); err != nil {
-		t.Fatalf("retrieve finding: %v", err)
+	storedFindings, err := repository.ListFindings(ctx, created.PublicID)
+	if err != nil {
+		t.Fatalf("ListFindings() error = %v", err)
 	}
-	if storedRuleID != finding.RuleID || storedVersion != finding.RuleVersion ||
-		storedURL != finalURL || storedEvidence["Set-Cookie"] != "[REDACTED]" {
-		t.Fatalf("stored finding = %q %q %q %#v", storedRuleID, storedVersion, storedURL, storedEvidence)
+	if len(storedFindings) != len(productionFindings) {
+		t.Fatalf("stored findings = %d, want %d", len(storedFindings), len(productionFindings))
+	}
+	for index, stored := range storedFindings {
+		expected := productionFindings[index]
+		if stored.PublicID == uuid.Nil || stored.ScanID != created.ID || stored.Sequence != index ||
+			stored.RuleID != expected.RuleID || stored.RuleVersion != expected.RuleVersion ||
+			stored.AffectedURL != finalURL || stored.CreatedAt.IsZero() {
+			t.Fatalf("stored finding %d = %#v, want %#v", index, stored, expected)
+		}
 	}
 	if _, err := pool.Exec(ctx, `UPDATE findings SET title = 'changed' WHERE scan_id = $1`, created.ID); err == nil {
 		t.Fatal("historical finding was mutable")
@@ -205,6 +214,12 @@ func TestScanRepositoryIntegration(t *testing.T) {
 		}
 		if _, err := repository.ListTransactions(ctx, uuid.Nil); !errors.Is(err, ErrInvalid) {
 			t.Fatalf("ListTransactions(nil) error = %v, want ErrInvalid", err)
+		}
+		if _, err := repository.ListFindings(ctx, uuid.Nil); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("ListFindings(nil) error = %v, want ErrInvalid", err)
+		}
+		if _, err := repository.ListFindings(ctx, uuid.New()); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("ListFindings(unknown) error = %v, want ErrNotFound", err)
 		}
 	})
 
@@ -252,7 +267,7 @@ func TestScanRepositoryIntegration(t *testing.T) {
 		if err != nil {
 			t.Fatalf("create pending scan: %v", err)
 		}
-		duplicate := finding
+		duplicate := productionFindings[0]
 		duplicate.Sequence = 0
 		badOutcome := Outcome{
 			Status: StatusCompleted,

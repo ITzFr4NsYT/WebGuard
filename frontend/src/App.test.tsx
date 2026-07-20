@@ -220,6 +220,28 @@ describe('App', () => {
         httpsDowngrade: false,
       },
     ]
+    const findings = [
+      {
+        publicId: '64ae5f95-a3a3-4745-8af4-39433b941664',
+        sequence: 1,
+        ruleId: 'headers.hostile',
+        ruleVersion: '1.0.0',
+        title: 'Hostile evidence is text',
+        category: 'headers',
+        severity: 'high',
+        confidence: 'high',
+        affectedUrl: 'https://example.com/final',
+        evidence: {
+          observed: '<script>window.findingPwned=true</script>',
+          image: '<img src=x onerror="window.findingPwned=true">',
+        },
+        explanation: 'A hostile-looking value was observed.',
+        impact: 'Rendered markup would be unsafe.',
+        remediation: 'Continue rendering untrusted values as React text.',
+        references: ['https://example.com/reference'],
+        createdAt: '2026-07-20T00:00:01Z',
+      },
+    ]
     const fetchMock = vi
       .fn()
       .mockImplementation((input: RequestInfo | URL, options?: RequestInit) => {
@@ -237,6 +259,11 @@ describe('App', () => {
         if (path.endsWith('/transactions')) {
           return Promise.resolve(
             new Response(JSON.stringify({ transactions }), { status: 200 }),
+          )
+        }
+        if (path.endsWith('/findings')) {
+          return Promise.resolve(
+            new Response(JSON.stringify({ findings }), { status: 200 }),
           )
         }
         if (path === `/api/v1/scans/${scan.publicId}`) {
@@ -265,6 +292,12 @@ describe('App', () => {
     expect(
       screen.getAllByText('</script><script>alert(1)</script>'),
     ).toHaveLength(2)
+    expect(
+      screen.getByText('<script>window.findingPwned=true</script>'),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText('<img src=x onerror="window.findingPwned=true">'),
+    ).toBeInTheDocument()
     const transactionItems = screen
       .getByRole('heading', { name: 'HTTP transactions' })
       .nextElementSibling?.querySelectorAll(':scope > li')
@@ -281,6 +314,12 @@ describe('App', () => {
       fetchMock.mock.calls.some(
         ([input]) =>
           String(input) === `/api/v1/scans/${scan.publicId}/transactions`,
+      ),
+    ).toBe(true)
+    expect(
+      fetchMock.mock.calls.some(
+        ([input]) =>
+          String(input) === `/api/v1/scans/${scan.publicId}/findings`,
       ),
     ).toBe(true)
   })
