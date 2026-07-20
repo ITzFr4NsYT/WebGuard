@@ -23,6 +23,18 @@ func TestLoadUsesDefaults(t *testing.T) {
 		cfg.ScannerHTTP.MaxResponseBodyBytes != defaultScannerBodyBytes {
 		t.Errorf("unexpected scanner defaults: %#v", cfg.ScannerHTTP)
 	}
+	if cfg.ScannerDNS != defaultScannerDNS ||
+		cfg.ScannerScanTimeout != defaultScannerScan ||
+		cfg.ScannerRedirects.MaxRedirects != defaultScannerRedirects ||
+		cfg.ScannerConcurrent != defaultScannerConcurrent {
+		t.Errorf(
+			"unexpected scanner orchestration defaults: DNS=%s scan=%s redirects=%d concurrent=%d",
+			cfg.ScannerDNS,
+			cfg.ScannerScanTimeout,
+			cfg.ScannerRedirects.MaxRedirects,
+			cfg.ScannerConcurrent,
+		)
+	}
 }
 
 func TestLoadAcceptsValidOverrides(t *testing.T) {
@@ -37,6 +49,10 @@ func TestLoadAcceptsValidOverrides(t *testing.T) {
 		"WEBGUARD_SCANNER_REQUEST_TIMEOUT":           "45s",
 		"WEBGUARD_SCANNER_MAX_RESPONSE_HEADER_BYTES": "32768",
 		"WEBGUARD_SCANNER_MAX_RESPONSE_BODY_BYTES":   "524288",
+		"WEBGUARD_SCANNER_DNS_TIMEOUT":               "7s",
+		"WEBGUARD_SCANNER_SCAN_TIMEOUT":              "4m",
+		"WEBGUARD_SCANNER_MAX_REDIRECTS":             "3",
+		"WEBGUARD_SCANNER_MAX_CONCURRENT_SCANS":      "12",
 	}
 
 	cfg, err := load(func(key string) string { return values[key] })
@@ -54,6 +70,18 @@ func TestLoadAcceptsValidOverrides(t *testing.T) {
 		cfg.ScannerHTTP.MaxResponseHeaderBytes != 32768 ||
 		cfg.ScannerHTTP.MaxResponseBodyBytes != 524288 {
 		t.Fatalf("unexpected scanner options: %#v", cfg.ScannerHTTP)
+	}
+	if cfg.ScannerDNS != 7*time.Second ||
+		cfg.ScannerScanTimeout != 4*time.Minute ||
+		cfg.ScannerRedirects.MaxRedirects != 3 ||
+		cfg.ScannerConcurrent != 12 {
+		t.Fatalf(
+			"unexpected scanner orchestration options: DNS=%s scan=%s redirects=%d concurrent=%d",
+			cfg.ScannerDNS,
+			cfg.ScannerScanTimeout,
+			cfg.ScannerRedirects.MaxRedirects,
+			cfg.ScannerConcurrent,
+		)
 	}
 }
 
@@ -77,6 +105,13 @@ func TestLoadRejectsInvalidConfiguration(t *testing.T) {
 		{name: "scanner request maximum", key: "WEBGUARD_SCANNER_REQUEST_TIMEOUT", value: "3m", phrase: "at most"},
 		{name: "scanner header bytes", key: "WEBGUARD_SCANNER_MAX_RESPONSE_HEADER_BYTES", value: "lots", phrase: "whole number"},
 		{name: "scanner body bytes", key: "WEBGUARD_SCANNER_MAX_RESPONSE_BODY_BYTES", value: "0", phrase: "greater than zero"},
+		{name: "scanner DNS timeout", key: "WEBGUARD_SCANNER_DNS_TIMEOUT", value: "31s", phrase: "at most"},
+		{name: "scanner scan timeout", key: "WEBGUARD_SCANNER_SCAN_TIMEOUT", value: "0s", phrase: "greater than zero"},
+		{name: "scanner redirects malformed", key: "WEBGUARD_SCANNER_MAX_REDIRECTS", value: "many", phrase: "whole number"},
+		{name: "scanner redirects negative", key: "WEBGUARD_SCANNER_MAX_REDIRECTS", value: "-1", phrase: "at least zero"},
+		{name: "scanner redirects maximum", key: "WEBGUARD_SCANNER_MAX_REDIRECTS", value: "6", phrase: "at most 5"},
+		{name: "scanner concurrency zero", key: "WEBGUARD_SCANNER_MAX_CONCURRENT_SCANS", value: "0", phrase: "greater than zero"},
+		{name: "scanner concurrency maximum", key: "WEBGUARD_SCANNER_MAX_CONCURRENT_SCANS", value: "33", phrase: "at most 32"},
 	}
 
 	for _, tt := range tests {
@@ -87,5 +122,25 @@ func TestLoadRejectsInvalidConfiguration(t *testing.T) {
 				t.Fatalf("load error = %v, want phrase %q", err, tt.phrase)
 			}
 		})
+	}
+}
+
+func TestLoadAcceptsScannerConfigurationBounds(t *testing.T) {
+	values := map[string]string{
+		"WEBGUARD_SCANNER_DNS_TIMEOUT":          "30s",
+		"WEBGUARD_SCANNER_SCAN_TIMEOUT":         "10m",
+		"WEBGUARD_SCANNER_MAX_REDIRECTS":        "0",
+		"WEBGUARD_SCANNER_MAX_CONCURRENT_SCANS": "32",
+	}
+
+	cfg, err := load(func(key string) string { return values[key] })
+	if err != nil {
+		t.Fatalf("load boundary values: %v", err)
+	}
+	if cfg.ScannerDNS != 30*time.Second ||
+		cfg.ScannerScanTimeout != 10*time.Minute ||
+		cfg.ScannerRedirects.MaxRedirects != 0 ||
+		cfg.ScannerConcurrent != 32 {
+		t.Fatalf("boundary configuration not retained: %#v", cfg)
 	}
 }

@@ -88,9 +88,12 @@ type Options struct {
 }
 
 type Result struct {
-	StatusCode int
-	Header     http.Header
-	Body       []byte
+	StatusCode       int
+	Header           http.Header
+	Body             []byte
+	ConnectedAddress netip.Addr
+	Duration         time.Duration
+	ResponseTime     time.Time
 }
 
 type dialContextFunc func(context.Context, string, string) (net.Conn, error)
@@ -175,9 +178,13 @@ func (client *Client) Do(
 	}
 	request.Header.Set("User-Agent", UserAgent)
 
-	transport := client.transport(snapshot, port)
+	var connectedAddress netip.Addr
+	transport := client.transport(snapshot, port, func(address netip.Addr) {
+		connectedAddress = address
+	})
 	defer transport.CloseIdleConnections()
 
+	startedAt := time.Now()
 	response, err := transport.RoundTrip(request)
 	if err != nil {
 		return Result{}, classifyRequestError(ctx, requestContext, err)
@@ -190,13 +197,20 @@ func (client *Client) Do(
 	}
 
 	return Result{
-		StatusCode: response.StatusCode,
-		Header:     response.Header.Clone(),
-		Body:       body,
+		StatusCode:       response.StatusCode,
+		Header:           response.Header.Clone(),
+		Body:             body,
+		ConnectedAddress: connectedAddress,
+		Duration:         time.Since(startedAt),
+		ResponseTime:     time.Now().UTC(),
 	}, nil
 }
 
-func (client *Client) transport(destination validation.ValidatedDestination, port string) *http.Transport {
+func (client *Client) transport(
+	destination validation.ValidatedDestination,
+	port string,
+	onConnected func(netip.Addr),
+) *http.Transport {
 	tlsConfig := &tls.Config{
 		MinVersion: tls.VersionTLS12,
 		ServerName: destination.Hostname,
@@ -204,7 +218,7 @@ func (client *Client) transport(destination validation.ValidatedDestination, por
 	}
 	return &http.Transport{
 		Proxy:                  nil,
-		DialContext:            client.pinnedDialer(destination.Candidates, port),
+		DialContext:            client.pinnedDialer(destination.Candidates, port, onConnected),
 		DisableKeepAlives:      true,
 		TLSClientConfig:        tlsConfig,
 		TLSHandshakeTimeout:    client.options.TLSHandshakeTimeout,
@@ -213,7 +227,11 @@ func (client *Client) transport(destination validation.ValidatedDestination, por
 	}
 }
 
-func (client *Client) pinnedDialer(candidates []netip.Addr, port string) dialContextFunc {
+func (client *Client) pinnedDialer(
+	candidates []netip.Addr,
+	port string,
+	onConnected func(netip.Addr),
+) dialContextFunc {
 	return func(ctx context.Context, network, _ string) (net.Conn, error) {
 		connectContext, cancel := context.WithTimeout(ctx, client.options.ConnectTimeout)
 		defer cancel()
@@ -231,6 +249,9 @@ func (client *Client) pinnedDialer(candidates []netip.Addr, port string) dialCon
 			}
 			connection, err := client.dial(connectContext, network, net.JoinHostPort(candidate.String(), port))
 			if err == nil {
+				if onConnected != nil {
+					onConnected(candidate)
+				}
 				return connection, nil
 			}
 			lastErr = err

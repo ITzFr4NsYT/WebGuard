@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { APIError, deleteTarget, listTargets } from './api/client'
+import { ScanPanel } from './features/scans/ScanPanel'
 import { TargetForm } from './features/targets/TargetForm'
 import { TargetList } from './features/targets/TargetList'
 import type { Target } from './types/target'
@@ -110,10 +111,10 @@ function App() {
       </section>
 
       <aside className="scope-note" aria-labelledby="scope-title">
-        <h2 id="scope-title">Phase 3 registration</h2>
+        <h2 id="scope-title">Authorised scanning</h2>
         <p>
-          Scanner functionality is intentionally unavailable. Registration
-          performs syntax checks only and never contacts the target.
+          Scans make outbound requests. Run them only against targets you own or
+          have explicit permission to assess.
         </p>
       </aside>
 
@@ -133,6 +134,8 @@ function App() {
           />
         </div>
       </div>
+
+      <ScanPanel targets={targets} />
     </main>
   )
 }

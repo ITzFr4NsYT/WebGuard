@@ -1,4 +1,5 @@
 import type { CreateTargetInput, Target } from '../types/target'
+import type { HTTPTransaction, Scan } from '../types/scan'
 
 interface ErrorEnvelope {
   error?: {
@@ -52,6 +53,60 @@ export async function deleteTarget(publicId: string): Promise<void> {
   if (!response.ok) {
     await throwAPIError(response)
   }
+}
+
+export async function startScan(targetId: string): Promise<Scan> {
+  const response = await fetch(
+    `/api/v1/targets/${encodeURIComponent(targetId)}/scans`,
+    {
+      method: 'POST',
+      headers: { Accept: 'application/json' },
+    },
+  )
+  return parseResponse<Scan>(response)
+}
+
+export async function listScans(
+  targetId: string,
+  signal?: AbortSignal,
+): Promise<Scan[]> {
+  const response = await fetch(
+    `/api/v1/targets/${encodeURIComponent(targetId)}/scans`,
+    {
+      headers: { Accept: 'application/json' },
+      signal,
+    },
+  )
+  const payload = await parseResponse<{ scans: Scan[] }>(response)
+  return Array.isArray(payload.scans) ? payload.scans : []
+}
+
+export async function getScan(
+  scanId: string,
+  signal?: AbortSignal,
+): Promise<Scan> {
+  const response = await fetch(`/api/v1/scans/${encodeURIComponent(scanId)}`, {
+    headers: { Accept: 'application/json' },
+    signal,
+  })
+  return parseResponse<Scan>(response)
+}
+
+export async function listScanTransactions(
+  scanId: string,
+  signal?: AbortSignal,
+): Promise<HTTPTransaction[]> {
+  const response = await fetch(
+    `/api/v1/scans/${encodeURIComponent(scanId)}/transactions`,
+    {
+      headers: { Accept: 'application/json' },
+      signal,
+    },
+  )
+  const payload = await parseResponse<{ transactions: HTTPTransaction[] }>(
+    response,
+  )
+  return Array.isArray(payload.transactions) ? payload.transactions : []
 }
 
 async function parseResponse<T>(response: Response): Promise<T> {

@@ -81,6 +81,12 @@ func TestClientDialsPinnedCandidatesAndPreservesHTTPIdentity(t *testing.T) {
 	if result.StatusCode != http.StatusOK || result.Header.Get("X-Test") != "present" || string(result.Body) != "bounded response" {
 		t.Fatalf("unexpected result: %#v", result)
 	}
+	if result.ConnectedAddress != netip.MustParseAddr("8.8.8.8") {
+		t.Fatalf("ConnectedAddress = %s, want validated connected candidate", result.ConnectedAddress)
+	}
+	if result.Duration <= 0 {
+		t.Fatalf("Duration = %s, want positive transaction timing", result.Duration)
+	}
 }
 
 func TestClientTriesValidatedCandidatesInOrder(t *testing.T) {
@@ -129,7 +135,11 @@ func TestPinnedDialerFormatsIPv6AndUsesRequestedPort(t *testing.T) {
 		return left, nil
 	}
 
-	connection, err := client.pinnedDialer([]netip.Addr{netip.MustParseAddr("2606:4700:4700::1111")}, "8443")(
+	connection, err := client.pinnedDialer(
+		[]netip.Addr{netip.MustParseAddr("2606:4700:4700::1111")},
+		"8443",
+		nil,
+	)(
 		context.Background(),
 		"tcp",
 		"ignored.example:8443",

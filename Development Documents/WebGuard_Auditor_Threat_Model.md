@@ -196,10 +196,10 @@ An attacker may access:
 
 **Status**
 
-In progress. URL policy, IP classification, timeout-bounded DNS resolution,
-all-address destination validation, and a pinned single-hop outbound connection
-exist with tests. The client is not integrated into scan orchestration, and
-manual review remains pending.
+Implemented; human review pending. URL policy, IP classification, timeout-bounded DNS
+resolution, all-address destination validation, and pinned connections are
+integrated into scan orchestration for the initial URL and every redirect.
+Manual review of the Phase 7–8 diff remains pending before Verified status.
 
 ### TM-002 — DNS rebinding or time-of-check/time-of-use bypass
 
@@ -233,10 +233,11 @@ An attacker may bypass SSRF controls and reach internal services.
 
 **Status**
 
-In progress. The outbound client copies and revalidates the destination
-snapshot, dials only its candidates, and retains the hostname for TLS and HTTP.
-Rebinding and candidate-mutation regression tests pass. Integration into scan
-orchestration and manual review remain before this threat can be Mitigated.
+Implemented; human review pending. The scan pipeline creates a fresh validated
+snapshot per hop; the outbound client copies and revalidates it, dials only its
+candidates, and retains the hostname for TLS and HTTP. Rebinding,
+candidate-mutation, and redirect integration tests pass. Manual review remains
+pending.
 
 ### TM-003 — Redirect-based SSRF
 
@@ -269,7 +270,11 @@ An attacker may use a public redirector to bypass initial destination validation
 
 **Status**
 
-Planned
+Implemented; human review pending. Automatic following remains disabled; the manual
+follower resolves relative locations, canonicalises and revalidates every hop,
+blocks unsafe destinations before the HTTP client, detects loops, and follows
+at most five redirects. Redirect SSRF tests and review SR-006-01 are recorded;
+manual review remains pending.
 
 ### TM-004 — Proxy-based routing bypass
 
@@ -300,9 +305,9 @@ SSRF restrictions may be bypassed.
 
 **Status**
 
-In progress. Environment proxy inheritance is disabled in the isolated Phase 6
-client and covered by regression tests. Human review and scanner integration
-remain pending.
+Implemented; human review pending. Environment proxy inheritance is disabled in the
+single-hop client used by every orchestrated request and covered by regression
+tests. Manual review remains pending.
 
 ### TM-005 — TLS verification bypass
 
@@ -333,9 +338,9 @@ The scanner may connect to an impersonated service or report data from a man-in-
 
 **Status**
 
-In progress. Certificate and hostname verification remain enabled in the
-isolated Phase 6 client, TLS uses the preserved hostname, and no insecure TLS
-option exists. Human review and scanner integration remain pending.
+Implemented; human review pending. Certificate and hostname verification remain
+enabled in the integrated scan path, TLS uses the preserved hostname, and no
+insecure TLS option exists. Manual review remains pending.
 
 ### TM-006 — Denial of service through slow or oversized responses
 
@@ -380,9 +385,11 @@ The scanner may exhaust:
 
 **Status**
 
-In progress. The Phase 6 client enforces connection, TLS, response-header, and
-overall deadlines plus response-header and body limits. Redirect limits and
-scan-level concurrency controls remain later-phase work.
+Implemented; human review pending. Per-request limits are supplemented by a
+scan-wide deadline, five-redirect cap, canonical loop detection, cancellation,
+response cleanup, panic recovery, and bounded process-local concurrency. Phase
+9 also bounds finding fields, evidence item counts, and encoded JSON size before
+persistence. A distributed deployment will require shared queue controls.
 
 ### TM-007 — Stored cross-site scripting
 
@@ -418,7 +425,11 @@ An attacker may execute code in the browser of an analyst reviewing the scan.
 
 **Status**
 
-Planned
+Implemented; human review pending. React renders Phase 8 response metadata as
+text, while Phase 9 clones rule inputs and validates, strips control characters
+from, and bounds finding fields and evidence before persistence. No findings API
+or findings UI exists yet. Manual rendering review and a production CSP remain
+pending.
 
 ### TM-008 — Log injection
 
@@ -450,7 +461,12 @@ An attacker may forge log entries, corrupt log formatting, or hide malicious act
 
 **Status**
 
-Planned
+Implemented; human review pending. Logs contain generated IDs, status, duration,
+and fixed event names rather than target-controlled response fields. Phase 9
+removes control characters from findings, redacts secret-like evidence, and
+maps evaluator errors and panics to stable failures without exposing the rule's
+raw error. Logging controls must be revisited when real rules and reports are
+added.
 
 ### TM-009 — Sensitive cookie or token disclosure
 
@@ -488,7 +504,11 @@ Sensitive tokens could be exposed through:
 
 **Status**
 
-Planned
+Implemented for scan and finding persistence; human review pending. Cookie,
+authentication, API-key, token, secret, and password-like finding evidence is
+redacted; response bodies and URL query values are omitted. Migration 3 adds
+bounded immutable finding rows. Reports remain unimplemented and are a later
+threat-model checkpoint.
 
 ### TM-010 — SQL injection
 
@@ -519,7 +539,10 @@ An attacker may read, modify, or delete application data.
 
 **Status**
 
-Planned
+Implemented for current repositories; human review pending. Target, scan,
+transaction, and finding writes use pgx positional parameters, constrained
+identifiers, PostgreSQL integration tests through migration 3, and static
+analysis.
 
 ### TM-011 — CSV formula injection
 
@@ -657,7 +680,10 @@ An attacker gains information useful for further attacks.
 
 **Status**
 
-Planned
+Implemented for current target and scan paths; human review pending. Stable
+envelopes and persisted scan categories omit dependency, URL, address,
+database, panic, and raw rule-evaluation details. Rule errors are reduced to a
+fixed category plus validated rule ID/version. No findings API exists yet.
 
 ### TM-015 — Vulnerable or compromised dependencies
 
@@ -726,7 +752,11 @@ Security weaknesses may be introduced more quickly and accepted without adequate
 
 **Status**
 
-Ongoing
+Ongoing; Phase 9 human review pending. The rules and findings foundation has
+focused deterministic, malformed-input, redaction, panic/failure, immutable-row,
+and atomic rollback tests plus AI-assisted review record SR-026-01. This does
+not replace required human review. Phase 10 is gated to a new explicitly
+assigned session after that review.
 
 ## 8. Security Assumptions
 
@@ -790,6 +820,8 @@ Use the following statuses:
 
 - **Planned** — Controls have been identified but not implemented.
 - **In progress** — Controls are being implemented.
+- **Implemented** — Controls exist and relevant automated tests pass, but
+  required human review is incomplete.
 - **Mitigated** — Controls exist and relevant tests pass.
 - **Accepted** — The residual risk has been consciously accepted.
 - **Blocked** — Mitigation cannot proceed due to a known dependency or decision.

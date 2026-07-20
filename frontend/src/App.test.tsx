@@ -8,7 +8,7 @@ afterEach(() => {
 })
 
 describe('App', () => {
-  it('shows the intentionally limited Phase 1 shell while readiness is checked', () => {
+  it('shows the authorised scanning shell while readiness is checked', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(() => new Promise(() => undefined)),
@@ -23,7 +23,7 @@ describe('App', () => {
       'Checking API readiness',
     )
     expect(
-      screen.getByText(/Scanner functionality is intentionally/),
+      screen.getByText(/Run them only against targets you own/),
     ).toBeInTheDocument()
   })
 
@@ -159,5 +159,188 @@ describe('App', () => {
     expect(
       screen.queryByText(/postgres|password|secret/),
     ).not.toBeInTheDocument()
+  })
+
+  it('starts and retrieves a scan with ordered hostile data rendered inertly', async () => {
+    const target = {
+      publicId: '856408a9-ea8a-4f41-a972-81a2528f2fdd',
+      displayName: 'Hostile <script>target</script>',
+      originalUrl: 'https://example.com',
+      normalisedUrl: 'https://example.com',
+      hostname: 'example.com',
+      environment: 'production',
+      owner: null,
+      authorisationConfirmed: true,
+      createdAt: '2026-07-20T00:00:00Z',
+      updatedAt: '2026-07-20T00:00:00Z',
+    }
+    const scan = {
+      publicId: '71dfd0d0-aec9-4aa5-82a7-a5cc522cad72',
+      targetPublicId: target.publicId,
+      status: 'completed',
+      initialUrl: 'https://example.com/<script>window.pwned=true</script>',
+      finalUrl: 'https://example.com/final',
+      finalHttpStatus: 200,
+      resolvedIp: '203.0.113.10',
+      errorCode: null,
+      errorMessage: null,
+      scannerVersion: '0.1',
+      startedAt: '2026-07-20T00:00:00Z',
+      completedAt: '2026-07-20T00:00:01Z',
+      createdAt: '2026-07-20T00:00:00Z',
+    }
+    const transactions = [
+      {
+        sequence: 2,
+        requestUrl: 'https://example.com/final',
+        method: 'GET',
+        resolvedIp: '203.0.113.10',
+        responseStatus: 200,
+        responseHeaders: {
+          'X-Hostile': ['<img src=x onerror="window.pwned=true">'],
+        },
+        responseTimestamp: '2026-07-20T00:00:01Z',
+        durationMs: 12,
+        tlsUsed: true,
+        crossHost: false,
+        httpsDowngrade: false,
+      },
+      {
+        sequence: 1,
+        requestUrl: scan.initialUrl,
+        method: 'GET',
+        resolvedIp: '203.0.113.10',
+        responseStatus: 302,
+        responseHeaders: { Location: ['</script><script>alert(1)</script>'] },
+        responseTimestamp: '2026-07-20T00:00:00Z',
+        redirectLocation: '</script><script>alert(1)</script>',
+        durationMs: 8,
+        tlsUsed: true,
+        crossHost: false,
+        httpsDowngrade: false,
+      },
+    ]
+    const fetchMock = vi
+      .fn()
+      .mockImplementation((input: RequestInfo | URL, options?: RequestInit) => {
+        const path = String(input)
+        if (path === '/health/ready') {
+          return Promise.resolve(new Response('{}', { status: 200 }))
+        }
+        if (path === '/api/v1/targets') {
+          return Promise.resolve(
+            new Response(JSON.stringify({ targets: [target] }), {
+              status: 200,
+            }),
+          )
+        }
+        if (path.endsWith('/transactions')) {
+          return Promise.resolve(
+            new Response(JSON.stringify({ transactions }), { status: 200 }),
+          )
+        }
+        if (path === `/api/v1/scans/${scan.publicId}`) {
+          return Promise.resolve(
+            new Response(JSON.stringify(scan), { status: 200 }),
+          )
+        }
+        if (options?.method === 'POST') {
+          return Promise.resolve(
+            new Response(JSON.stringify(scan), { status: 201 }),
+          )
+        }
+        return Promise.resolve(
+          new Response(JSON.stringify({ scans: [] }), { status: 200 }),
+        )
+      })
+    vi.stubGlobal('fetch', fetchMock)
+    const user = userEvent.setup()
+    render(<App />)
+
+    await user.click(await screen.findByRole('button', { name: 'Start scan' }))
+
+    expect(
+      await screen.findByText('<img src=x onerror="window.pwned=true">'),
+    ).toBeInTheDocument()
+    expect(
+      screen.getAllByText('</script><script>alert(1)</script>'),
+    ).toHaveLength(2)
+    const transactionItems = screen
+      .getByRole('heading', { name: 'HTTP transactions' })
+      .nextElementSibling?.querySelectorAll(':scope > li')
+    expect(transactionItems?.[0]).toHaveTextContent('302')
+    expect(transactionItems?.[1]).toHaveTextContent('200')
+    expect(document.querySelector('script')).toBeNull()
+    expect(document.querySelector('img')).toBeNull()
+    expect(
+      fetchMock.mock.calls.some(
+        ([input]) => String(input) === `/api/v1/scans/${scan.publicId}`,
+      ),
+    ).toBe(true)
+    expect(
+      fetchMock.mock.calls.some(
+        ([input]) =>
+          String(input) === `/api/v1/scans/${scan.publicId}/transactions`,
+      ),
+    ).toBe(true)
+  })
+
+  it('shows a safe scan API error', async () => {
+    const target = {
+      publicId: '856408a9-ea8a-4f41-a972-81a2528f2fdd',
+      displayName: 'Example',
+      originalUrl: 'https://example.com',
+      normalisedUrl: 'https://example.com',
+      hostname: 'example.com',
+      environment: 'production',
+      owner: null,
+      authorisationConfirmed: true,
+      createdAt: '2026-07-20T00:00:00Z',
+      updatedAt: '2026-07-20T00:00:00Z',
+    }
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockImplementation(
+          (input: RequestInfo | URL, options?: RequestInit) => {
+            const path = String(input)
+            if (path === '/health/ready') {
+              return Promise.resolve(new Response('{}', { status: 200 }))
+            }
+            if (path === '/api/v1/targets') {
+              return Promise.resolve(
+                new Response(JSON.stringify({ targets: [target] }), {
+                  status: 200,
+                }),
+              )
+            }
+            if (options?.method === 'POST') {
+              return Promise.resolve(
+                new Response(
+                  JSON.stringify({
+                    error: {
+                      code: 'SCAN_UNAVAILABLE',
+                      message: 'Scan capacity is currently unavailable',
+                    },
+                  }),
+                  { status: 503 },
+                ),
+              )
+            }
+            return Promise.resolve(
+              new Response(JSON.stringify({ scans: [] }), { status: 200 }),
+            )
+          },
+        ),
+    )
+    const user = userEvent.setup()
+    render(<App />)
+
+    await user.click(await screen.findByRole('button', { name: 'Start scan' }))
+
+    expect(
+      await screen.findByText('Scan capacity is currently unavailable'),
+    ).toBeInTheDocument()
   })
 })

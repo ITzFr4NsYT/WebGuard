@@ -13,6 +13,12 @@ import (
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/api"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/config"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/database"
+	"github.com/webguard-auditor/webguard-auditor/backend/internal/rules"
+	"github.com/webguard-auditor/webguard-auditor/backend/internal/scan"
+	scannerdns "github.com/webguard-auditor/webguard-auditor/backend/internal/scanner/dns"
+	scannerhttp "github.com/webguard-auditor/webguard-auditor/backend/internal/scanner/httpclient"
+	"github.com/webguard-auditor/webguard-auditor/backend/internal/scanner/redirects"
+	"github.com/webguard-auditor/webguard-auditor/backend/internal/scanner/validation"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/target"
 )
 
@@ -35,9 +41,61 @@ func main() {
 	}
 	defer pool.Close()
 
+	targetRepository := target.NewRepository(pool)
+	scanRepository := scan.NewRepository(pool)
+	resolver, err := scannerdns.NewNetResolver(cfg.ScannerDNS)
+	if err != nil {
+		logger.Error("scanner DNS configuration rejected")
+		os.Exit(1)
+	}
+	destinationValidator, err := validation.NewDestinationValidator(resolver)
+	if err != nil {
+		logger.Error("scanner destination validator could not be created")
+		os.Exit(1)
+	}
+	httpClient, err := scannerhttp.New(cfg.ScannerHTTP)
+	if err != nil {
+		logger.Error("scanner HTTP configuration rejected")
+		os.Exit(1)
+	}
+	redirectFollower, err := redirects.New(destinationValidator, httpClient, cfg.ScannerRedirects)
+	if err != nil {
+		logger.Error("scanner redirect configuration rejected")
+		os.Exit(1)
+	}
+	ruleRegistry, err := rules.NewRegistry()
+	if err != nil {
+		logger.Error("rule registry configuration rejected")
+		os.Exit(1)
+	}
+	ruleExecutor, err := rules.NewExecutor(ruleRegistry)
+	if err != nil {
+		logger.Error("rule executor configuration rejected")
+		os.Exit(1)
+	}
+	scanService, err := scan.NewService(
+		targetRepository,
+		scanRepository,
+		redirectFollower,
+		ruleExecutor,
+		cfg.ScannerScanTimeout,
+		cfg.ScannerConcurrent,
+	)
+	if err != nil {
+		logger.Error("scan service configuration rejected")
+		os.Exit(1)
+	}
+
 	server := &http.Server{
-		Addr:              cfg.HTTPAddress,
-		Handler:           api.NewRouter(pool, target.NewRepository(pool), cfg.DatabasePingTimeout, logger),
+		Addr: cfg.HTTPAddress,
+		Handler: api.NewRouterWithScans(
+			pool,
+			targetRepository,
+			scanRepository,
+			scanService,
+			cfg.DatabasePingTimeout,
+			logger,
+		),
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}

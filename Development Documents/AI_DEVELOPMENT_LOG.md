@@ -418,3 +418,162 @@ redirect limits and scan-level concurrency belong to later phases.
 - Static review found no default resolver, default transport, proxy
   inheritance, insecure TLS, automatic redirect, or shared HTTP client
 - IDE diagnostics reported no errors in changed source and configuration files
+
+---
+
+## Phases 7–8 — Safe Redirects and Scan Lifecycle
+
+### Task
+
+Implement complete per-hop redirect validation and an end-to-end scan workflow
+with bounded synchronous execution, PostgreSQL persistence, retrieval APIs, and
+a basic safe-rendered frontend.
+
+### AI contribution
+
+Added a manual redirect follower that canonicalises relative locations and
+re-runs URL, DNS, all-address IP, and pinned-connection validation for every
+hop. Added five-redirect and loop limits, cross-host/downgrade metadata,
+connected-address/timing capture, and sensitive-header redaction.
+
+Added migration 2, the scan/transaction domain and parameterised repository,
+transactional partial-result persistence, scan-wide deadlines, bounded
+process-local concurrency, cancellation and panic recovery, four scan API
+routes, scanner dependency wiring, and the scan results frontend.
+
+### Human verification
+
+The prerequisite Phase 5–6 networking review was confirmed complete before
+work began. A separate AI-assisted review of the Phase 7–8 diff found no
+medium, high, or critical issues. Manual review of this new diff and hosted CI
+remain pending, so security-sensitive controls are recorded as Implemented
+rather than Verified.
+
+### Security decisions
+
+- The Phase 6 HTTP client remains single-hop; only the redirect follower may
+  advance a chain after complete destination revalidation.
+- Redirect loops use canonical URLs and at most five redirects are followed.
+- Scans run synchronously under an overall deadline and process-local semaphore.
+- Related transaction writes and terminal state changes are atomic; completed
+  hops survive safe target failures.
+- Response bodies and URL query values are not stored. Cookie, authentication,
+  API-key, and token headers are redacted before persistence.
+- Target-controlled values are bounded and rendered through React text nodes.
+- Missing targets and scan failures use stable sanitised API categories.
+
+### Problems identified and corrections
+
+- A pre-cancelled context could race with an available semaphore slot. Added an
+  explicit cancellation check before acquisition and retained durable
+  cancellation after a scan has been created.
+- Adding migration 2 invalidated the Phase 2 assumption that one `down` removed
+  the targets table. Updated the migration test to verify migration 2 rollback
+  while retaining migration 1.
+- The initial `go run ...govulncheck` attempt was denied when Windows tried to
+  execute its temporary binary. Installed the same current tool through
+  `go install` and reran it successfully.
+- Security review recommended a target-specific 404 and broader secret-header
+  handling; both were added with regression coverage.
+
+### Tests and evidence
+
+- Redirect tests cover loopback, private, link-local, metadata, mixed DNS,
+  relative/scheme-relative locations, loops, exact and excessive five-hop
+  chains, cross-host moves, downgrade metadata, cancellation, redaction, and
+  safe errors.
+- Scan service/API tests cover authorisation, deadlines, cancellation, partial
+  results, panic recovery, semaphore capacity, sanitised errors, ordered
+  retrieval, and hostile metadata.
+- `TestScanRepositoryIntegration` passed against a disposable PostgreSQL
+  database, including migration/schema checks, parameterised persistence,
+  ordered retrieval, and transactional rollback.
+- `gofmt -l .`, `go mod verify`, `go vet ./...`, full uncached Go tests, both Go
+  builds, and `govulncheck`: passed with no vulnerabilities.
+- Frontend clean install, format, lint, type-check, 8 tests, build, and
+  high-severity audit: passed with 0 vulnerabilities.
+- Compose configuration and all image builds passed; migration 2 applied and
+  PostgreSQL, backend, and frontend became healthy.
+- Live target creation, synchronous scan, scan retrieval, transaction retrieval,
+  and cleanup passed (`completed`, one transaction).
+- Gitleaks 8.28.0 scanned the workspace with `--no-git --redact`; no leaks found.
+- IDE diagnostics reported no errors in changed backend or frontend paths.
+
+---
+
+## Phase 9 — Rules Engine Foundation
+
+### Task
+
+Implement the deterministic, versioned rules and findings foundation, integrate
+it with scan completion and PostgreSQL persistence, and stop before adding any
+header/transport rule, findings API, or findings UI.
+
+### AI contribution
+
+Added bounded severity, confidence, finding, and evidence models; versioned rule
+metadata; a deterministic registry and executor; cloned evaluation inputs; and
+safe rule failure handling. Added migration 3 for constrained immutable finding
+rows and extended scan completion so HTTP transactions, findings, and terminal
+state commit atomically.
+
+Wired production to an explicit empty registry. The engine therefore executes
+safely but produces no findings until a later phase registers real rules.
+
+### Human verification
+
+Human review is pending. Phase 9 controls are recorded as Implemented or
+Ongoing, not Verified or Mitigated. The AI-assisted review in
+`SECURITY_REVIEW.md` is not a substitute for human review. Phase 10 is gated to
+a new explicitly assigned session after review.
+
+### Security decisions
+
+- Rule IDs and versions are validated and copied into every persisted finding.
+- Registry order and per-rule finding order are deterministic; duplicate active
+  rule IDs are rejected.
+- Rules receive a cloned transaction/header context and cannot mutate the
+  caller's scan result.
+- Findings require non-empty evidence, explanation, impact, remediation, and
+  references. Field, item-count, and encoded-JSON limits are enforced.
+- Affected and reference URLs omit queries and fragments. Control characters
+  are stripped and secret-like evidence keys or values are redacted.
+- Rule errors and panics fail scan analysis with a stable safe category; raw
+  rule errors are not persisted or returned.
+- Migration 3 constrains stored values and blocks updates to historical finding
+  rows. Deletion still follows the existing target/scan cascade lifecycle.
+- Findings, transactions, and terminal scan state are persisted in one
+  transaction and roll back together on failure.
+- No security-header or transport checks, reports, scoring, findings API, or
+  findings UI were added. SR-022 remains unimplemented.
+
+### Problems identified and corrections
+
+- Adding migration 3 made stale migration assertions refer to version 2.
+  Integration evidence and documentation were corrected to migration 3.
+- Existing handoff text still reported 6 frontend tests and an earlier migration
+  state. It was corrected to the already-passing 8-test frontend suite and
+  migration 3.
+- Gitleaks was unavailable for this Phase 9 session. It was not run and is
+  recorded as a hosted-CI/manual tool gap rather than a passing check.
+
+### Tests and evidence
+
+- `gofmt -l .`: passed.
+- `go test ./...`: passed.
+- `go vet ./...`: passed.
+- `go build ./cmd/api` and `go build ./cmd/migrate`: passed.
+- `go mod verify`: passed.
+- `govulncheck`: passed with no vulnerabilities.
+- Finding validation, bounds, redaction, URL minimisation, malformed/absent
+  input, deterministic registry/execution, empty registry, panic/error, cloned
+  context, scan integration, and atomic rollback tests: passed.
+- `TestScanRepositoryIntegration`: passed against PostgreSQL with migration 3,
+  including immutable finding rows and atomic transaction/finding/terminal-state
+  rollback.
+- Frontend format, lint, type-check, 8 tests, build, and `npm audit`: passed;
+  audit reported 0 vulnerabilities.
+- `docker compose config --quiet` and Compose image builds: passed.
+- IDE lint diagnostics: none.
+- Gitleaks: not run because the tool was unavailable.
+- No commit was created.

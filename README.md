@@ -1,15 +1,18 @@
 # WebGuard Auditor
 
 WebGuard Auditor is a defensive web security configuration auditing platform for
-authorised targets. The repository currently contains the target registration
-workflow and the isolated destination-validation foundation: a Go API, React
-frontend, PostgreSQL, versioned migrations, syntax-only URL normalisation,
-target management, IP classification, timeout-bounded DNS validation, and a
-single-hop safe outbound HTTP client.
+authorised targets. The repository contains target registration and a bounded
+scan workflow: a Go API, React frontend, PostgreSQL, versioned migrations,
+syntax-only URL normalisation, IP/DNS destination validation, pinned outbound
+HTTP connections, fully revalidated manual redirects, and persisted scan
+transactions. Phase 9 adds a deterministic versioned rules engine and
+constrained, immutable finding persistence.
 
-The scanner modules are not connected to the API. No public scanning,
-redirect following, security rules, authentication, or reporting functionality
-exists yet. Registering a target does not resolve or connect to it.
+Scanning is available only for registered targets whose authorisation was
+confirmed. The production rule registry is intentionally empty: no header or
+transport rules execute and there is no findings API or UI yet. Authentication,
+exports, and reporting also remain later work, so this local-development
+prototype is not approved for public deployment.
 
 ## Prerequisites
 
@@ -58,8 +61,7 @@ sets, and returns only canonical connection candidates. It retains the
 canonical hostname so a later HTTP transport can use it for TLS verification
 and HTTP host handling while dialing a validated IP directly.
 
-This module performs DNS only when called directly by scanner code and is not
-exposed through the target API.
+This module is used by scan execution and is not exposed as an independent API.
 
 ## Safe outbound HTTP client
 
@@ -71,8 +73,34 @@ redirects, and it enforces connection, TLS, response-header, overall-request,
 header-size, and body-size limits.
 
 The client uses `WebGuard-Auditor/0.1 authorised-security-assessment` as its
-identifiable user agent. It is an isolated Phase 6 component: no API endpoint or
-target workflow invokes it yet, and redirect handling remains Phase 7 work.
+identifiable user agent. Redirects are followed only by the separate scanner
+orchestrator, which treats every hop as a new untrusted destination, resolves
+relative locations, re-runs URL/DNS/IP validation, detects loops and downgrade
+metadata, and follows at most five redirects.
+
+## Scan workflow
+
+The scan API runs synchronously under a scan-wide deadline and a bounded
+process-local concurrency limit. It persists a terminal scan status and ordered
+HTTP transaction metadata, including partial chains on safe failures. Response
+bodies and complete cookie/authentication values are never stored; sensitive
+headers are redacted and URL query values are omitted from scan records.
+
+## Rules and findings foundation
+
+`backend/internal/rules` provides versioned rule metadata, deterministic
+registration/execution, cloned scan inputs, and safe evaluator failure handling.
+`backend/internal/findings` requires bounded evidence, explanation, impact,
+remediation, severity, confidence, and references while removing URL queries
+and fragments, stripping control characters, and redacting secret-like
+evidence.
+
+Migration `00003_create_findings.sql` stores rule IDs and versions in constrained
+finding rows and rejects updates to historical findings. Scan completion writes
+transactions, findings, and terminal state atomically. The production registry
+is empty, so current scans produce no findings; Phase 10 will add the first
+header and transport rules only in a new assigned session after Phase 9 human
+review.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
@@ -80,6 +108,10 @@ target workflow invokes it yet, and redirect handling remains Phase 7 work.
 | `GET` | `/api/v1/targets` | List registered targets, newest first |
 | `GET` | `/api/v1/targets/{targetId}` | Retrieve a target by public UUID |
 | `DELETE` | `/api/v1/targets/{targetId}` | Delete a target |
+| `POST` | `/api/v1/targets/{targetId}/scans` | Run and persist a bounded scan |
+| `GET` | `/api/v1/targets/{targetId}/scans` | List scans for a target |
+| `GET` | `/api/v1/scans/{scanId}` | Retrieve a scan result |
+| `GET` | `/api/v1/scans/{scanId}/transactions` | Retrieve ordered HTTP transactions |
 
 Example registration:
 
@@ -127,7 +159,7 @@ or local development database:
 
 ```powershell
 $env:WEBGUARD_TEST_DATABASE_URL = "postgres://webguard:webguard-local-only@localhost:5432/webguard?sslmode=disable"
-go test ./internal/target -run TestPhase2Database -v
+go test ./internal/target ./internal/scan -run "TestPhase2Database|TestScanRepositoryIntegration" -v
 ```
 
 The dedicated migration command applies all pending migrations with `up` and
@@ -168,6 +200,10 @@ npm audit --audit-level=high
 | `WEBGUARD_SCANNER_REQUEST_TIMEOUT` | Overall single-request deadline | `30s` |
 | `WEBGUARD_SCANNER_MAX_RESPONSE_HEADER_BYTES` | Maximum response-header bytes | `65536` |
 | `WEBGUARD_SCANNER_MAX_RESPONSE_BODY_BYTES` | Maximum response-body bytes | `1048576` |
+| `WEBGUARD_SCANNER_DNS_TIMEOUT` | Per-resolution DNS timeout | `5s` |
+| `WEBGUARD_SCANNER_SCAN_TIMEOUT` | Overall multi-hop scan deadline | `2m` |
+| `WEBGUARD_SCANNER_MAX_REDIRECTS` | Redirects followed per scan, capped at five | `5` |
+| `WEBGUARD_SCANNER_MAX_CONCURRENT_SCANS` | Process-local concurrent scan limit | `4` |
 | `WEBGUARD_TEST_DATABASE_URL` | Explicit database used by integration tests | None |
 | `VITE_API_PROXY_TARGET` | Vite development proxy destination | `http://localhost:8080` |
 
@@ -184,3 +220,17 @@ explicitly local-only and must not be used for shared or hosted deployments.
 - [`SECURITY.md`](Development%20Documents/SECURITY.md)
 - [`SECURITY_REVIEW.md`](Development%20Documents/SECURITY_REVIEW.md)
 - [`HANDOFF.md`](Development%20Documents/HANDOFF.md)
+
+## Phase 9 verification status
+
+Go formatting, `go test ./...`, vet, API and migrate builds, module
+verification, and `govulncheck` passed with no vulnerabilities. Frontend
+format, lint, type-check, 8 tests, build, and `npm audit` passed with
+0 vulnerabilities. Compose configuration and image builds passed;
+`TestScanRepositoryIntegration` passed against PostgreSQL with migration 3; IDE
+lint reported no diagnostics.
+
+Gitleaks was unavailable and was not run for Phase 9. A hosted-CI or manual
+secret scan and human review remain pending. No Phase 9 control is claimed as
+Verified or Mitigated, SR-022 reports are not implemented, and no commit was
+created.

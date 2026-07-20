@@ -142,3 +142,154 @@ SR-008, SR-009, and SR-010 are Implemented pending human review and hosted CI
 evidence. SR-007 and SR-024 remain In progress pending Phase 7 redirect limits
 and later scan-level concurrency controls. TM-002 is controlled in the isolated
 client but remains In progress until integration and human review are complete.
+
+---
+
+## SR-006-01 — Phases 7–8 Redirect and Scan Pipeline
+
+- **Date:** 2026-07-20
+- **Scope:** `backend/internal/scanner/redirects/`,
+  `backend/internal/scanner/httpclient/`, `backend/internal/scan/`,
+  `backend/internal/api/scans.go`, migration `00002_create_scans.sql`, scanner
+  configuration, and `frontend/src/features/scans/`
+- **Requirements and threats:** SR-001, SR-005–SR-007, SR-011–SR-019, SR-024,
+  TM-002, TM-003, TM-006–TM-010, TM-014
+- **Review type:** Separate AI-assisted security review of the complete
+  uncommitted outbound-path diff; manual review remains required for Verified
+  status
+
+### Review focus
+
+- Per-hop URL, DNS, and all-address IP revalidation before connection
+- Pinned validated-address dialing and absence of automatic redirects
+- Relative redirects, canonical loop detection, five-redirect cap, cross-host
+  transitions, and HTTPS downgrade recording
+- Scan-wide deadlines, bounded process concurrency, cancellation, panic
+  recovery, and partial-scan persistence
+- Parameterised SQL, transactional writes, response-data minimisation, header
+  redaction, query omission, safe API errors, logs, and frontend output encoding
+
+### Result
+
+No medium, high, or critical issues were found. Redirect destinations are
+revalidated before every request, unsafe destinations are blocked before the
+HTTP boundary, and the Phase 6 pinned transport remains the only connection
+path. Scan records omit bodies and URL query values, redact common
+authentication and cookie headers, and persist related transactions and
+terminal status atomically.
+
+The review recommended mapping a missing target on scan creation to a specific
+404 response and broadening secret-header redaction. Both hardening items were
+implemented with regression coverage.
+
+### Verification evidence
+
+- `TestFollowerBlocksUnsafeDestinationsBeforeHTTPCall`
+- `TestFollowerAllowsAtMostFiveRedirects`
+- `TestFollowerCompletesExactlyFiveRedirects`
+- `TestFollowerDetectsNormalisedLoopBeforeRequest`
+- `TestFollowerResolvesLocationsAndRecordsTransitionMetadata`
+- `TestRedirectErrorsDoNotDiscloseTargetDetails`
+- `TestServiceRunPersistsPartialAndSanitisedFailure`
+- `TestServiceRunRecoversFollowerPanic`
+- `TestServiceRunPersistsCancellationAfterCreation`
+- `TestServiceRunHonoursSemaphoreCapacityAndReleasesSlot`
+- `TestScanRepositoryIntegration`
+- `TestScanErrorsAreMappedAndSanitised`
+- Frontend hostile scan-data rendering test
+
+### Residual risks and boundaries
+
+- Authentication, tenant isolation, per-target rate limiting, findings, and
+  reporting remain unimplemented. The application remains local-development
+  only and must not be exposed on a shared network.
+- The concurrency limit is process-local; a distributed deployment requires a
+  shared queue and policy.
+- HTTPS downgrades are recorded, not blocked. A later rule phase determines
+  whether they become findings.
+- Hosted CI and manual review of the new Phase 7–8 code remain pending.
+
+### Status
+
+SR-006, SR-007, SR-011–SR-014, SR-016, SR-017, SR-018, SR-019, and SR-024 have
+implementation evidence for the Phase 7–8 scope. They remain Implemented rather
+than Verified where manual or hosted verification is outstanding. TM-003 is
+Implemented in code and tests pending manual review.
+
+---
+
+## SR-026-01 — Phase 9 Rules Engine Foundation
+
+- **Date:** 2026-07-20
+- **Scope:** `backend/internal/findings/`, `backend/internal/rules/`,
+  `backend/internal/scan/`, `backend/cmd/api/main.go`, and migration
+  `00003_create_findings.sql`
+- **Requirements and threats:** SR-002, SR-011, SR-013, SR-014, SR-016–SR-019,
+  SR-025–SR-028, TM-006–TM-010, TM-014, TM-016
+- **Review type:** AI-assisted Phase 9 security review record; separate human
+  review remains required before Phase 10 and before Verified status
+
+### Review focus
+
+- Deterministic rule registration, execution order, and finding sequence
+- Stable rule identifiers and preserved rule versions
+- Required, bounded, control-character-stripped, query-free finding content
+- Evidence and reference limits and sensitive-value redaction
+- Rule isolation, panic/error handling, and non-mutation of scanner input
+- Parameterised finding writes, immutable historical rows, and atomic
+  transaction/finding/terminal-scan completion
+- Secure production behavior before real rules are introduced
+
+### Result
+
+Phase 9 implements a deterministic versioned rules engine and finding model.
+Rules execute from an ordered registry against cloned scan inputs. Every finding
+requires evidence, explanation, impact, remediation, and references; values are
+bounded and secret-like evidence is redacted before persistence. Migration 3
+adds constrained finding rows and rejects updates to historical findings.
+
+The scan repository writes HTTP transactions, findings, and the terminal scan
+state in one database transaction. Integration coverage confirms that a finding
+failure rolls all three back. Rule failures are mapped to a stable scan failure
+without returning the rule's raw error.
+
+The production registry is intentionally empty. No security-header or transport
+rule, findings API, findings frontend, report, scoring behavior, or
+`SR-022` report control is implemented in Phase 9.
+
+### Verification evidence
+
+- `TestNewSanitisesBoundedFinding`
+- `TestNewRejectsMalformedOrAbsentFields`
+- `TestNewEnforcesLimits`
+- `TestRegistryRejectsInvalidAndDuplicateMetadata`
+- `TestExecutorIsDeterministicAndRequiresEvidence`
+- `TestExecutorHandlesEmptyRegistryAndRuleFailures`
+- Scan-service rule execution, failure, and atomic completion tests
+- `TestScanRepositoryIntegration` against PostgreSQL with migration 3,
+  including immutable rows, constrained values, and atomic rollback
+- `gofmt -l .`, `go test ./...`, `go vet ./...`, API and migrate builds,
+  `go mod verify`, and `govulncheck`: passed; no vulnerabilities reported
+- Frontend format, lint, type-check, 8 tests, build, and `npm audit`: passed;
+  0 vulnerabilities
+- `docker compose config --quiet` and all Compose image builds: passed
+- IDE lint diagnostics: none
+
+### Residual risks and boundaries
+
+- Human review is pending; this record does not satisfy the manual-review
+  requirement for Verified or Mitigated status.
+- Hosted CI has not run.
+- Gitleaks was unavailable and was not run for Phase 9. A hosted-CI or manual
+  secret scan remains required.
+- The immutable trigger blocks updates but deletion still follows scan/target
+  lifecycle cascades; this is retention behavior, not append-only archival.
+- The production empty registry intentionally creates no findings. Phase 10
+  must add the first real rules only in a new explicitly assigned session after
+  Phase 9 review.
+
+### Status
+
+Phase 9 implementation and automated verification are complete. The linked
+requirements remain Implemented or Ongoing, not Verified, and the linked
+threats remain pending human review. No commit was created.

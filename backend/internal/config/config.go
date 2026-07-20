@@ -9,7 +9,9 @@ import (
 	"strconv"
 	"time"
 
+	scannerdns "github.com/webguard-auditor/webguard-auditor/backend/internal/scanner/dns"
 	scannerhttp "github.com/webguard-auditor/webguard-auditor/backend/internal/scanner/httpclient"
+	"github.com/webguard-auditor/webguard-auditor/backend/internal/scanner/redirects"
 )
 
 const (
@@ -23,8 +25,14 @@ const (
 	defaultScannerRequest     = 30 * time.Second
 	defaultScannerHeaderBytes = 64 << 10
 	defaultScannerBodyBytes   = 1 << 20
+	defaultScannerDNS         = 5 * time.Second
+	defaultScannerScan        = 2 * time.Minute
+	defaultScannerRedirects   = redirects.MaximumRedirects
+	defaultScannerConcurrent  = 4
 	maxDatabasePingTimeout    = 30 * time.Second
 	maxGracefulShutdownPeriod = time.Minute
+	maxScannerScanTimeout     = 10 * time.Minute
+	maxScannerConcurrent      = 32
 )
 
 // Config contains validated process and scanner settings.
@@ -34,6 +42,10 @@ type Config struct {
 	DatabasePingTimeout time.Duration
 	ShutdownTimeout     time.Duration
 	ScannerHTTP         scannerhttp.Options
+	ScannerDNS          time.Duration
+	ScannerScanTimeout  time.Duration
+	ScannerRedirects    redirects.Options
+	ScannerConcurrent   int
 }
 
 // Load reads and validates configuration from the environment.
@@ -47,6 +59,10 @@ func load(getenv func(string) string) (Config, error) {
 		DatabaseURL:         valueOrDefault(getenv("WEBGUARD_DATABASE_URL"), defaultDatabaseURL),
 		DatabasePingTimeout: defaultDatabasePing,
 		ShutdownTimeout:     defaultShutdownTimeout,
+		ScannerDNS:          defaultScannerDNS,
+		ScannerScanTimeout:  defaultScannerScan,
+		ScannerRedirects:    redirects.Options{MaxRedirects: defaultScannerRedirects},
+		ScannerConcurrent:   defaultScannerConcurrent,
 		ScannerHTTP: scannerhttp.Options{
 			ConnectTimeout:         defaultScannerConnect,
 			TLSHandshakeTimeout:    defaultScannerTLS,
@@ -106,6 +122,30 @@ func load(getenv func(string) string) (Config, error) {
 			return Config{}, fmt.Errorf("WEBGUARD_SCANNER_MAX_RESPONSE_BODY_BYTES: %w", err)
 		}
 	}
+	if raw := getenv("WEBGUARD_SCANNER_DNS_TIMEOUT"); raw != "" {
+		cfg.ScannerDNS, err = parseDuration(raw, scannerdns.MaximumTimeout)
+		if err != nil {
+			return Config{}, fmt.Errorf("WEBGUARD_SCANNER_DNS_TIMEOUT: %w", err)
+		}
+	}
+	if raw := getenv("WEBGUARD_SCANNER_SCAN_TIMEOUT"); raw != "" {
+		cfg.ScannerScanTimeout, err = parseDuration(raw, maxScannerScanTimeout)
+		if err != nil {
+			return Config{}, fmt.Errorf("WEBGUARD_SCANNER_SCAN_TIMEOUT: %w", err)
+		}
+	}
+	if raw := getenv("WEBGUARD_SCANNER_MAX_REDIRECTS"); raw != "" {
+		cfg.ScannerRedirects.MaxRedirects, err = parseNonNegativeLimit(raw, redirects.MaximumRedirects)
+		if err != nil {
+			return Config{}, fmt.Errorf("WEBGUARD_SCANNER_MAX_REDIRECTS: %w", err)
+		}
+	}
+	if raw := getenv("WEBGUARD_SCANNER_MAX_CONCURRENT_SCANS"); raw != "" {
+		cfg.ScannerConcurrent, err = parsePositiveLimit(raw, maxScannerConcurrent)
+		if err != nil {
+			return Config{}, fmt.Errorf("WEBGUARD_SCANNER_MAX_CONCURRENT_SCANS: %w", err)
+		}
+	}
 
 	if err := validateAddress(cfg.HTTPAddress); err != nil {
 		return Config{}, fmt.Errorf("WEBGUARD_HTTP_ADDRESS: %w", err)
@@ -135,6 +175,25 @@ func parseByteLimit(raw string, maximum int64) (int64, error) {
 	}
 	if value <= 0 || value > maximum {
 		return 0, fmt.Errorf("must be greater than zero and at most %d bytes", maximum)
+	}
+	return value, nil
+}
+
+func parseNonNegativeLimit(raw string, maximum int) (int, error) {
+	value, err := strconv.Atoi(raw)
+	if err != nil {
+		return 0, errors.New("must be a whole number")
+	}
+	if value < 0 || value > maximum {
+		return 0, fmt.Errorf("must be at least zero and at most %d", maximum)
+	}
+	return value, nil
+}
+
+func parsePositiveLimit(raw string, maximum int) (int, error) {
+	value, err := parseNonNegativeLimit(raw, maximum)
+	if err != nil || value == 0 {
+		return 0, fmt.Errorf("must be greater than zero and at most %d", maximum)
 	}
 	return value, nil
 }

@@ -5,17 +5,17 @@
 - **Date:** 2026-07-20
 - **Agent or model:** GPT-5.6 Sol
 - **Branch:** `master`
-- **Latest commit:** `fc0ddb4` — Phase 5 DNS and destination validation baseline
-- **Session objective:** Implement Phase 6 — Safe Outbound HTTP Client only.
+- **Latest commit:** `66888ad` — Phase 6 HTTP client baseline; Phases 7–9 work is uncommitted
+- **Session objective:** Implement Phase 9 — deterministic rules engine foundation and finding persistence.
 
 ## 2. Current Project Status
 
-- **Current development area:** Scanner safe outbound HTTP foundation
-- **Current objective:** Pinned validated-IP connections, TLS/Host preservation, proxy and redirect restrictions, bounded requests, typed safe errors, tests, and security evidence
+- **Current development area:** Versioned rules engine and immutable finding persistence
+- **Current objective:** Deterministic rule execution, bounded/redacted findings, atomic persistence, tests, and security evidence
 - **Objective status:** Complete
-- **Last completed objective:** Phase 6 — Safe Outbound HTTP Client
-- **Next recommended objective:** Phase 7 — Safe Redirect Handling, only after human review and explicit assignment in a new session
-- **Overall repository state:** Operational target workflow plus isolated, tested IP, DNS, destination validation, and single-hop HTTP client; no public scan API, redirect following, or scan orchestration exists
+- **Last completed objective:** Phase 9 — Rules Engine Foundation
+- **Next recommended objective:** Phase 10 — Basic Header and Transport Checks, only in a new assigned session after Phase 9 human review
+- **Overall repository state:** Operational target and synchronous scan workflows plus a deterministic versioned rules foundation and constrained immutable finding persistence; production intentionally registers no rules
 
 ## 3. Repository State
 
@@ -37,10 +37,17 @@
 - Destination validator that handles literals, blocks localhost-style and ambiguous numeric names, validates every answer, rejects mixed or empty responses, and returns only canonical candidates with the hostname retained.
 - Isolated single-hop HTTP client with copied candidate snapshots, deterministic validated-IP fallback, canonical URL checks, preserved HTTP Host and TLS verification, no proxy or redirect following, bounded responses, and typed safe errors.
 - Centrally validated scanner connection, TLS, response-header, overall-request, header-size, and body-size limits.
+- Deterministic versioned rule interface, registry, executor, and isolated evaluation context.
+- Bounded finding model with required evidence, severity/confidence types, URL minimisation, control-character removal, and secret-like evidence redaction.
+- Migration 3 `findings` table with rule-version preservation, database constraints, and update rejection for historical rows.
+- Atomic persistence of transactions, findings, and terminal scan state.
+- Explicit empty production registry: scans currently produce no findings.
 
 ### Components not implemented
 
-- Redirect validation, scan orchestration/API/persistence, rules, authentication, and reports.
+- Header/transport and all other concrete rules, findings API/UI,
+  authentication and tenant isolation, rate limiting, exports, reports,
+  comparison, background/distributed workers, and demo target.
 
 ### Application entry points
 
@@ -51,7 +58,7 @@
 ### Local service layout
 
 - Frontend: `127.0.0.1:5173`; proxies `/health` and `/api` to the backend inside Compose.
-- Backend: `127.0.0.1:8080`; serves health and `/api/v1/targets` endpoints.
+- Backend: `127.0.0.1:8080`; serves health, target, scan, and transaction endpoints.
 - PostgreSQL: `127.0.0.1:5432`; readiness dependency for the backend.
 
 ## 4. Work Completed
@@ -84,6 +91,18 @@
 - Added a custom per-request transport that dials only copied and revalidated candidates while preserving hostname identity for HTTP and TLS.
 - Added GET/HEAD restrictions, the identifiable WebGuard user agent, disabled proxy inheritance, disabled redirect following, TLS 1.2 minimum verification, layered timeouts, bounded response headers/bodies, and connection cleanup.
 - Added Phase 6 tests for pinning, rebinding, candidate mutation, fallback, proxy variables, redirects, TLS trust/hostname checks, timeouts, limits, cancellation, cleanup, canonical URLs, and safe errors.
+- Added Phase 9 finding types and validation with required bounded evidence,
+  narratives, references, severity, confidence, and query-free affected URLs.
+- Added deterministic versioned rule registration/execution with duplicate
+  rejection, cloned inputs, stable ordering, and safe panic/error handling.
+- Added migration `00003_create_findings.sql` with constrained immutable finding
+  rows and rule-version preservation.
+- Extended scan completion to evaluate rules and atomically persist HTTP
+  transactions, findings, and terminal scan state.
+- Wired production to an intentional empty registry; no real rule, findings
+  endpoint, or findings UI was added.
+- Added Phase 9 unit, service, and PostgreSQL integration coverage and review
+  record SR-026-01. Human review remains pending.
 
 ## 5. Architecture and Security Decisions
 
@@ -93,14 +112,16 @@
 - The backend runtime runs as an unprivileged user with a read-only filesystem, dropped capabilities, and `no-new-privileges`.
 - Compose ports bind to loopback only. The fallback database password is explicitly local-only.
 - PostgreSQL 18 data is mounted at `/var/lib/postgresql`, matching the current official image layout.
-- No redirect handling, public scan API, persistence, or scanner orchestration exists.
+- Scan routes remain local-development only; Compose binds them to loopback and
+  no authentication or tenant boundary exists yet.
 - Migrations run in a separate one-shot process before API startup, allowing hosted deployments to separate DDL and runtime privileges.
 - Target persistence rejects unconfirmed authorisation and credential-bearing or malformed URLs before database access.
 - The target schema stores only Phase 2 registration fields, bounds untrusted text, and keeps owner optional.
 - URL registration is syntax-only. IP literals are accepted for Phase 4 classification; registration never resolves or contacts a target.
 - Backend validation is authoritative. Request bodies are bounded and unknown JSON fields, extra JSON values, missing authorisation, and malformed targets are rejected.
 - Public responses expose UUID identifiers, not internal database IDs. API failures use stable codes, generic dependency messages, and request IDs.
-- IP classification is isolated under `backend/internal/scanner/validation` and is not connected to target registration, DNS, API behavior, or outbound networking.
+- IP classification remains separate from registration but is enforced by
+  destination validation before every scan and redirect connection.
 - IP parsing is strict and fail-closed: ambiguous legacy IPv4 forms, scoped IPv6, hostnames, and malformed literals are invalid rather than public.
 - IPv4-mapped IPv6 is unmapped before policy evaluation; blocked mapped forms receive a stable reason code.
 - Known metadata endpoints are classified before their broader local ranges. IPv6 outside the current IANA `2000::/3` global-unicast allocation is blocked by default.
@@ -112,13 +133,24 @@
 - The HTTP client copies and revalidates each destination snapshot, then ignores the transport-supplied hostname and dials candidates directly in resolver order.
 - Each request uses a fresh transport with proxy inheritance disabled and keep-alives disabled, preventing cross-snapshot connection reuse.
 - The canonical URL hostname must match the destination hostname. TLS verifies that hostname and cannot be disabled through production configuration.
-- Phase 6 returns redirect responses without following them; Phase 7 must revalidate every redirect hop before any new connection.
+- The Phase 6 client remains single-hop. The redirect follower manually resolves
+  and revalidates every hop before invoking it, with a hard maximum of five.
 - Responses are collected within configured header/body limits under an overall deadline and closed before the client returns.
+- Rules execute after bounded scan collection against a deep copy of the
+  transaction headers. Production has an explicit empty registry until Phase 10.
+- Finding construction is the mandatory validation/redaction boundary. Rule ID,
+  version, evidence, explanation, impact, remediation, and references are
+  required; values are bounded before database access.
+- Rule failures use a stable scan-analysis failure and do not expose raw rule
+  errors. Successful findings are persisted in the same transaction as HTTP
+  transactions and terminal scan state.
+- Historical finding rows reject updates. Existing cascade deletion remains the
+  target/scan retention behavior and is not an append-only archive guarantee.
 
 ## 6. Database and Migration State
 
-- **Current migration version:** 1 (`00001_create_targets.sql`)
-- **Schema changes:** `targets` table and Goose version metadata
+- **Current migration version:** 3 (`00003_create_findings.sql`)
+- **Schema changes:** `targets`, `scans`, `http_transactions`, and `findings` tables plus Goose metadata
 - **Persistence:** Named Compose volume `postgres-data`
 - **Migration execution:** Dedicated `webguard-migrate up|down` binary; Compose runs `up` before the API
 - **Known concerns:** The Compose fallback credential is local-only. Hosted deployments should use separate migration and runtime database roles.
@@ -133,17 +165,22 @@
 | GET | `/api/v1/targets` | Implemented and tested | Lists targets newest first |
 | GET | `/api/v1/targets/{targetId}` | Implemented and tested | Retrieves by public UUID |
 | DELETE | `/api/v1/targets/{targetId}` | Implemented and tested | Hard-deletes by public UUID |
+| POST | `/api/v1/targets/{targetId}/scans` | Implemented and tested | Runs a bounded synchronous scan and returns its persisted terminal result |
+| GET | `/api/v1/targets/{targetId}/scans` | Implemented and tested | Lists scans for a target |
+| GET | `/api/v1/scans/{scanId}` | Implemented and tested | Retrieves a scan by public UUID |
+| GET | `/api/v1/scans/{scanId}/transactions` | Implemented and tested | Retrieves ordered redirect/HTTP transactions |
 
 Errors use `error.code`, `error.message`, and `error.requestId`; internal
 dependency details are not returned.
 
 ## 8. Frontend State
 
-- `frontend/src/App.tsx` renders readiness, target registration, and target management states.
+- `frontend/src/App.tsx` renders readiness, target registration/management, scan triggering, and scan results.
 - `frontend/src/features/targets/` contains the accessible form and plain-text target list.
 - `frontend/src/api/client.ts` handles the versioned API and safe error fallbacks.
-- `frontend/src/App.test.tsx` contains 6 tests covering readiness, authorisation, create/delete, and raw-error non-disclosure.
-- Scanner actions and unsafe HTML rendering remain absent.
+- `frontend/src/features/scans/` contains the scan action and plain-text result/transaction views.
+- `frontend/src/App.test.tsx` contains 8 tests, including safe scan failures and
+  hostile script-like transaction data rendered inertly.
 
 ## 9. Tests and Validation
 
@@ -162,14 +199,14 @@ dependency details are not returned.
 | `npm run format:check` | Passed | Prettier |
 | `npm run lint` | Passed | ESLint, zero warnings |
 | `npm run typecheck` | Passed | TypeScript project build |
-| `npm test` | Passed | 6 tests |
+| `npm test` | Passed | 8 tests |
 | `npm run build` | Passed | Vite production build |
 | `npm audit --audit-level=high` | Passed | 0 vulnerabilities |
 | `docker compose config --quiet` | Passed | Compose configuration valid |
 | `docker compose up --build --detach` | Passed | Migration completed; frontend, backend, and PostgreSQL started |
-| Compose migration service | Passed | Exited 0 before API startup; migration version 1 current |
+| Compose migration service | Passed | Exited 0 before API startup; migration version 3 current |
 | Compose health checks | Passed | PostgreSQL, backend, and frontend healthy |
-| Gitleaks 8.28.0 workspace scan | Passed | No leaks found |
+| Gitleaks | Not run | Tool unavailable in the Phase 9 session; hosted-CI or manual scan remains required |
 | Target API proxy exercise | Passed | Created, listed, retrieved, and deleted a target; fragment/casing normalisation confirmed |
 | Static no-network review | Passed | Target package contains no DNS resolver, dialer, or HTTP client |
 | Phase 4 focused tests | Passed | IPv4/IPv6 blocked categories, explicit range boundaries, mapped forms, malformed inputs, normalisation, metadata precedence, and public positives |
@@ -193,12 +230,30 @@ dependency details are not returned.
 | Final Phase 6 frontend suite | Passed | Format, lint, type-check, 6 tests, build, and high-severity audit with 0 vulnerabilities |
 | Final Phase 6 Compose build | Passed | Configuration valid and backend, migrate, and frontend images built |
 | Final Phase 6 Gitleaks scan | Passed | Gitleaks 8.28.0 found no workspace leaks |
+| Phase 7 redirect suite | Passed | Unsafe loopback/private/link-local/metadata/mixed destinations blocked before HTTP; relative, loop, five-hop, cross-host, downgrade, cancellation, redaction, and safe-error cases passed |
+| Phase 8 service/API suite | Passed | Authorisation, deadlines, cancellation, partial failure, panic recovery, concurrency, safe errors, retrieval, and ordering passed |
+| Phase 8 repository baseline | Passed | Migration 2 originally covered parameterised scan/transaction persistence, redaction, and rollback before Phase 9 extended the test |
+| Final backend suite | Passed | Formatting, module verification, vet, uncached serial PostgreSQL-backed tests, both command builds, and vulnerability scan |
+| Final frontend suite | Passed | Clean install, format, lint, type-check, 8 tests, build, and audit with 0 vulnerabilities |
+| Security review SR-006-01 | Passed | No medium, high, or critical findings; two hardening recommendations implemented |
+| Historical Phase 7–8 Compose/Gitleaks checks | Passed | At that earlier boundary, migration 2 applied and the then-available workspace scan found no leaks; this is not a Phase 9 Gitleaks result |
+| Live scan API exercise | Passed | Created authorised target, completed a scan, retrieved one transaction, and cleaned up |
+| Phase 9 finding model suite | Passed | Required fields, bounds, control removal, query omission, reference normalisation, and secret-like evidence redaction |
+| Phase 9 rules suite | Passed | Version metadata, duplicate rejection, deterministic ordering, cloned input, required evidence, empty registry, and safe failures |
+| Phase 9 scan integration | Passed | Rule execution and safe failure mapping integrated with terminal scan completion |
+| `TestScanRepositoryIntegration` | Passed | PostgreSQL migration 3, immutable constrained finding rows, parameterised writes, and atomic transaction/finding/terminal-state rollback |
+| Final Phase 9 backend suite | Passed | gofmt, `go test ./...`, vet, API and migrate builds, module verification, and govulncheck with no vulnerabilities |
+| Final Phase 9 frontend suite | Passed | Format, lint, type-check, 8 tests, build, and npm audit with 0 vulnerabilities |
+| Final Phase 9 Compose checks | Passed | Compose configuration and all image builds passed |
+| Phase 9 IDE lint | Passed | No diagnostics |
 
 ### Checks not run
 
 - Hosted GitHub Actions: not run because no remote exists.
 - Container vulnerability scan: not configured in baseline CI and not run locally.
-- End-to-end browser automation: not configured; the target workflow was exercised through the live frontend proxy.
+- End-to-end browser automation: not configured; the scan workflow was exercised through the live API and covered by React integration tests.
+- Gitleaks: not run in Phase 9 because the tool was unavailable; run it manually
+  or in hosted CI before review is closed.
 
 ## 10. Dependencies and Configuration
 
@@ -221,6 +276,10 @@ dependency details are not returned.
 | `WEBGUARD_SCANNER_REQUEST_TIMEOUT` | Overall single-request deadline | No | No |
 | `WEBGUARD_SCANNER_MAX_RESPONSE_HEADER_BYTES` | Maximum response-header bytes | No | No |
 | `WEBGUARD_SCANNER_MAX_RESPONSE_BODY_BYTES` | Maximum response-body bytes | No | No |
+| `WEBGUARD_SCANNER_DNS_TIMEOUT` | Per-resolution DNS timeout | No | No |
+| `WEBGUARD_SCANNER_SCAN_TIMEOUT` | Overall multi-hop scan deadline | No | No |
+| `WEBGUARD_SCANNER_MAX_REDIRECTS` | Redirect cap, hard-limited to five | No | No |
+| `WEBGUARD_SCANNER_MAX_CONCURRENT_SCANS` | Process-local scan concurrency | No | No |
 | `WEBGUARD_TEST_DATABASE_URL` | Explicit database for integration tests | Yes for database tests | Yes |
 | `POSTGRES_DB` | Local database name | No | No |
 | `POSTGRES_USER` | Local database user | No | No |
@@ -235,23 +294,36 @@ dependency details are not returned.
 - `SR-018` and `SR-019` are marked Implemented, not Verified, because hosted CI and human review evidence do not exist yet.
 - `SR-001`, `SR-003`, and `SR-017` are marked Implemented, not Verified; SR-001 requires manual authorisation-control review and hosted CI has not run.
 - `SR-004` now has destination-integration evidence but remains Implemented because human review is pending.
-- `SR-005`, `SR-008`, `SR-009`, and `SR-010` are Implemented, not Verified, because human review and hosted CI evidence remain pending.
-- `SR-007` and `SR-024` are In progress: Phase 6 provides request limits, cancellation, and cleanup, while redirect limits and scan-level concurrency remain later work.
-- Gitleaks is not installed on the workstation PATH; the pinned 8.28.0 container completed the scan instead.
+- The prerequisite human review of the Phase 5–6 networking baseline was
+  confirmed before this session. New Phase 7–8 controls remain Implemented, not
+  Verified, pending manual review of this diff and hosted CI evidence.
+- `SR-006`, `SR-007`, and `SR-024` now have redirect, deadline, cancellation,
+  failure-isolation, and process-local concurrency evidence.
+- Authentication, tenant isolation, shared/distributed concurrency, and
+  rate-limiting controls remain deferred or planned for later phases.
+- Phase 9 controls remain Implemented or Ongoing, not Verified or Mitigated,
+  because human review is pending.
+- The Phase 9 production registry is empty. No header/transport rules, findings
+  API/UI, reports, or SR-022 report generation exist yet.
+- Gitleaks was unavailable and was not run for Phase 9.
+- No commit was created for the current uncommitted Phases 7–9 work.
 
 ## 12. Blockers and Incomplete Work
 
-No Phase 6 blocker or partial deliverable remains. The client is intentionally
-not connected to target registration or a public scan API. TM-002 remains In
-progress until the isolated validated connection is integrated and human
-reviewed. Redirects remain disabled until Phase 7 supplies complete per-hop
-validation.
+No Phase 9 implementation blocker remains. Human review is the phase gate. The
+scanner and empty rules engine are integrated with the local API and database.
+The material release boundary is operational:
+without authentication and tenant controls, this build must remain loopback-only
+and must not be deployed publicly or on a shared network.
 
 ## 13. Recommended Next Actions
 
-1. Complete human review of the Phase 5 and Phase 6 resolver, destination, pinning, TLS, proxy, limit, and error-handling controls.
-2. Review and commit the uncommitted Phase 6 work only if explicitly requested.
-3. Begin Phase 7 only in a separately assigned session, with complete URL, DNS, IP, and connection revalidation for every redirect hop.
+1. Complete human review of the Phase 9 rules, finding validation/redaction,
+   migration 3, and atomic persistence diff using review SR-026-01.
+2. Run hosted CI when a remote is available; add container vulnerability
+   and Gitleaks scanning before release.
+3. Review and commit the uncommitted Phases 7–9 work only if explicitly requested.
+4. Begin Phase 10 only in a new explicitly assigned session after review.
 
 ## 14. Useful Commands
 
@@ -280,7 +352,7 @@ npm run build
 | Area | Path | Purpose |
 | --- | --- | --- |
 | Backend entry | `backend/cmd/api/main.go` | Process lifecycle and HTTP server |
-| Backend API | `backend/internal/api/` | Health and target routing, request IDs, errors, and handlers |
+| Backend API | `backend/internal/api/` | Health, target, scan, and transaction routing with safe errors |
 | Configuration | `backend/internal/config/config.go` | Environment parsing and validation |
 | Database | `backend/internal/database/postgres.go` | PostgreSQL pool creation |
 | Migrations | `backend/migrations/`, `backend/cmd/migrate/main.go` | Embedded schema versions and dedicated runner |
@@ -288,7 +360,13 @@ npm run build
 | DNS resolver | `backend/internal/scanner/dns/` | Resolver interface, bounded production resolver, typed errors, and tests |
 | Scanner validation | `backend/internal/scanner/validation/` | IP policy, all-answer destination validation, candidate output, and tests |
 | Outbound HTTP client | `backend/internal/scanner/httpclient/` | Pinned transport, TLS/Host identity, limits, typed errors, and tests |
-| Frontend workflow | `frontend/src/App.tsx`, `frontend/src/features/targets/` | Readiness and authorised target management |
+| Redirect follower | `backend/internal/scanner/redirects/` | Manual per-hop revalidation, limits, chain metadata, and tests |
+| Scan domain | `backend/internal/scan/` | Lifecycle service, redaction, concurrency, persistence, and tests |
+| Scan migration | `backend/migrations/00002_create_scans.sql` | Scan and HTTP transaction schema |
+| Finding domain | `backend/internal/findings/` | Bounded/redacted finding model and tests |
+| Rules engine | `backend/internal/rules/` | Versioned registry, deterministic executor, and tests |
+| Findings migration | `backend/migrations/00003_create_findings.sql` | Constrained immutable finding schema |
+| Frontend workflow | `frontend/src/App.tsx`, `frontend/src/features/targets/`, `frontend/src/features/scans/` | Targets, scan actions, and safe results |
 | Local environment | `docker-compose.yml` | Migration-gated local service stack |
 | CI | `.github/workflows/ci.yml` | Quality and security checks |
 | Traceability | `Development Documents/WebGuard_Auditor_Security_Traceability_Matrix.md` | Security evidence status |
@@ -307,6 +385,9 @@ npm run build
 - [x] Target API documentation
 - [x] Phase 5 DNS and destination-validation evidence
 - [x] Phase 6 outbound HTTP and validated-dial evidence
+- [x] Phase 7 redirect and SSRF evidence
+- [x] Phase 8 scan lifecycle, persistence, API, and frontend evidence
+- [x] Phase 9 rules engine, findings, migration 3, and review evidence
 
 ## 17. Final Checklist
 
@@ -316,4 +397,5 @@ npm run build
 - [x] Failing attempts and corrections documented
 - [x] Security-sensitive decisions documented
 - [x] No known secrets or sensitive target data added
-- [x] Phase 7 identified without starting it
+- [x] Phase 10 gated to a new assigned session after review
+- [x] No Phase 9 commit created

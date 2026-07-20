@@ -1,0 +1,381 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/webguard-auditor/webguard-auditor/backend/internal/scan"
+	"github.com/webguard-auditor/webguard-auditor/backend/internal/target"
+)
+
+type apiScanStoreStub struct {
+	get          func(context.Context, uuid.UUID) (scan.Scan, error)
+	list         func(context.Context, uuid.UUID) ([]scan.Scan, error)
+	transactions func(context.Context, uuid.UUID) ([]scan.HTTPTransaction, error)
+}
+
+func (stub apiScanStoreStub) GetByPublicID(ctx context.Context, id uuid.UUID) (scan.Scan, error) {
+	return stub.get(ctx, id)
+}
+
+func (stub apiScanStoreStub) ListByTargetPublicID(ctx context.Context, id uuid.UUID) ([]scan.Scan, error) {
+	return stub.list(ctx, id)
+}
+
+func (stub apiScanStoreStub) ListTransactions(ctx context.Context, id uuid.UUID) ([]scan.HTTPTransaction, error) {
+	return stub.transactions(ctx, id)
+}
+
+type apiScanRunnerFunc func(context.Context, uuid.UUID) (scan.Scan, error)
+
+func (function apiScanRunnerFunc) Run(ctx context.Context, id uuid.UUID) (scan.Scan, error) {
+	return function(ctx, id)
+}
+
+func TestScanCreateReturnsPersistedResult(t *testing.T) {
+	targetID := uuid.New()
+	item := completeAPIScan(uuid.New(), targetID)
+	runner := apiScanRunnerFunc(func(ctx context.Context, id uuid.UUID) (scan.Scan, error) {
+		if id != targetID || ctx.Err() != nil {
+			t.Fatalf("Run() id = %s, context error = %v", id, ctx.Err())
+		}
+		return item, nil
+	})
+	router := testScanRouter(defaultAPIScanStore(), runner, io.Discard)
+
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/api/v1/targets/"+targetID.String()+"/scans", nil))
+
+	if response.Code != http.StatusCreated {
+		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
+	}
+	var body scanResponse
+	decodeResponse(t, response, &body)
+	if body.PublicID != item.PublicID.String() || body.TargetPublicID != targetID.String() ||
+		body.ResolvedIP == nil || *body.ResolvedIP != item.ResolvedIP.String() ||
+		body.FinalHTTPStatus == nil || *body.FinalHTTPStatus != http.StatusOK {
+		t.Fatalf("body = %#v", body)
+	}
+	if response.Header().Get("X-Request-ID") == "" || response.Header().Get("Content-Type") != "application/json" {
+		t.Fatalf("headers = %v", response.Header())
+	}
+}
+
+func TestScanListGetAndTransactions(t *testing.T) {
+	targetID := uuid.New()
+	scanID := uuid.New()
+	item := completeAPIScan(scanID, targetID)
+	timestamp := time.Now().UTC().Truncate(time.Millisecond)
+	store := defaultAPIScanStore()
+	store.list = func(_ context.Context, id uuid.UUID) ([]scan.Scan, error) {
+		if id != targetID {
+			t.Fatalf("ListByTargetPublicID() id = %s", id)
+		}
+		return []scan.Scan{item}, nil
+	}
+	store.get = func(_ context.Context, id uuid.UUID) (scan.Scan, error) {
+		if id != scanID {
+			t.Fatalf("GetByPublicID() id = %s", id)
+		}
+		return item, nil
+	}
+	store.transactions = func(_ context.Context, id uuid.UUID) ([]scan.HTTPTransaction, error) {
+		if id != scanID {
+			t.Fatalf("ListTransactions() id = %s", id)
+		}
+		return []scan.HTTPTransaction{
+			{
+				Sequence:          0,
+				RequestURL:        "https://example.com/start",
+				Method:            http.MethodGet,
+				ResolvedIP:        netip.MustParseAddr("203.0.113.20"),
+				ResponseStatus:    http.StatusFound,
+				ResponseHeaders:   http.Header{"Set-Cookie": {"[REDACTED]"}, "X-Script": {"<script>alert(1)</script>"}},
+				ResponseTimestamp: timestamp,
+				RedirectLocation:  "/final",
+				Duration:          1500 * time.Microsecond,
+				TLSUsed:           true,
+				CrossHost:         true,
+				HTTPSDowngrade:    false,
+			},
+			{
+				Sequence:          1,
+				RequestURL:        "https://other.example/final",
+				Method:            http.MethodGet,
+				ResponseStatus:    http.StatusOK,
+				ResponseHeaders:   http.Header{},
+				ResponseTimestamp: timestamp,
+			},
+		}, nil
+	}
+	router := testScanRouter(store, defaultAPIScanRunner(), io.Discard)
+
+	t.Run("list", func(t *testing.T) {
+		response := serve(router, http.MethodGet, "/api/v1/targets/"+targetID.String()+"/scans")
+		if response.Code != http.StatusOK {
+			t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
+		}
+		var body scanListResponse
+		decodeResponse(t, response, &body)
+		if len(body.Scans) != 1 || body.Scans[0].PublicID != scanID.String() {
+			t.Fatalf("body = %#v", body)
+		}
+	})
+
+	t.Run("get", func(t *testing.T) {
+		response := serve(router, http.MethodGet, "/api/v1/scans/"+scanID.String())
+		if response.Code != http.StatusOK {
+			t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
+		}
+		var body scanResponse
+		decodeResponse(t, response, &body)
+		if body.PublicID != scanID.String() || body.Status != scan.StatusCompleted {
+			t.Fatalf("body = %#v", body)
+		}
+	})
+
+	t.Run("transactions", func(t *testing.T) {
+		response := serve(router, http.MethodGet, "/api/v1/scans/"+scanID.String()+"/transactions")
+		if response.Code != http.StatusOK {
+			t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
+		}
+		var body transactionListResponse
+		decodeResponse(t, response, &body)
+		if len(body.Transactions) != 2 || body.Transactions[0].Sequence != 0 ||
+			body.Transactions[1].Sequence != 1 || body.Transactions[0].DurationMS != 1 {
+			t.Fatalf("body = %#v", body)
+		}
+		first := body.Transactions[0]
+		if first.ResolvedIP == nil || *first.ResolvedIP != "203.0.113.20" ||
+			first.ResponseHeaders["Set-Cookie"][0] != "[REDACTED]" ||
+			first.ResponseHeaders["X-Script"][0] != "<script>alert(1)</script>" {
+			t.Fatalf("transaction = %#v", first)
+		}
+		if body.Transactions[1].ResolvedIP != nil {
+			t.Fatalf("invalid address was not encoded as null: %#v", body.Transactions[1])
+		}
+	})
+}
+
+func TestScanRoutesRejectInvalidIdentifiers(t *testing.T) {
+	router := testScanRouter(defaultAPIScanStore(), defaultAPIScanRunner(), io.Discard)
+	for _, test := range []struct {
+		name string
+		path string
+		code string
+	}{
+		{"create malformed target", "/api/v1/targets/not-a-uuid/scans", "INVALID_TARGET_ID"},
+		{"create nil target", "/api/v1/targets/00000000-0000-0000-0000-000000000000/scans", "INVALID_TARGET_ID"},
+		{"list malformed target", "/api/v1/targets/not-a-uuid/scans", "INVALID_TARGET_ID"},
+		{"get malformed scan", "/api/v1/scans/not-a-uuid", "INVALID_SCAN_ID"},
+		{"transactions malformed scan", "/api/v1/scans/not-a-uuid/transactions", "INVALID_SCAN_ID"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			method := http.MethodGet
+			if strings.HasPrefix(test.name, "create") {
+				method = http.MethodPost
+			}
+			response := serve(router, method, test.path)
+			assertAPIError(t, response, http.StatusBadRequest, test.code)
+		})
+	}
+}
+
+func TestScanErrorsAreMappedAndSanitised(t *testing.T) {
+	tests := []struct {
+		name       string
+		err        error
+		wantStatus int
+		wantCode   string
+	}{
+		{"invalid", scan.ErrInvalid, http.StatusBadRequest, "INVALID_SCAN"},
+		{"not authorised", scan.ErrNotAuthorised, http.StatusForbidden, "SCAN_NOT_AUTHORISED"},
+		{"unavailable", scan.ErrUnavailable, http.StatusServiceUnavailable, "SCAN_UNAVAILABLE"},
+		{"not found", scan.ErrNotFound, http.StatusNotFound, "SCAN_NOT_FOUND"},
+		{"wrapped not found", errors.Join(errors.New("repository"), scan.ErrNotFound), http.StatusNotFound, "SCAN_NOT_FOUND"},
+		{"target not found", target.ErrNotFound, http.StatusNotFound, "TARGET_NOT_FOUND"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			runner := apiScanRunnerFunc(func(context.Context, uuid.UUID) (scan.Scan, error) {
+				return scan.Scan{}, test.err
+			})
+			router := testScanRouter(defaultAPIScanStore(), runner, io.Discard)
+			response := serve(router, http.MethodPost, "/api/v1/targets/"+uuid.NewString()+"/scans")
+			assertAPIError(t, response, test.wantStatus, test.wantCode)
+		})
+	}
+
+	secret := "postgres password=secret at C:\\internal\\repository.go"
+	store := defaultAPIScanStore()
+	store.list = func(context.Context, uuid.UUID) ([]scan.Scan, error) {
+		return nil, errors.New(secret)
+	}
+	var logs bytes.Buffer
+	router := testScanRouter(store, defaultAPIScanRunner(), &logs)
+	response := serve(router, http.MethodGet, "/api/v1/targets/"+uuid.NewString()+"/scans")
+	assertAPIError(t, response, http.StatusInternalServerError, "INTERNAL_ERROR")
+	for _, sensitive := range []string{"postgres", "password", "secret", "repository.go", "internal"} {
+		if strings.Contains(response.Body.String(), sensitive) {
+			t.Fatalf("response disclosed %q: %s", sensitive, response.Body.String())
+		}
+	}
+	if strings.Contains(logs.String(), secret) || !strings.Contains(logs.String(), "scan operation failed") {
+		t.Fatalf("log was missing sanitised event or contained details: %s", logs.String())
+	}
+}
+
+func TestScanGetListAndTransactionFailures(t *testing.T) {
+	scanID := uuid.New()
+	targetID := uuid.New()
+	tests := []struct {
+		name   string
+		path   string
+		mutate func(*apiScanStoreStub)
+	}{
+		{
+			name: "get not found", path: "/api/v1/scans/" + scanID.String(),
+			mutate: func(store *apiScanStoreStub) {
+				store.get = func(context.Context, uuid.UUID) (scan.Scan, error) { return scan.Scan{}, scan.ErrNotFound }
+			},
+		},
+		{
+			name: "list not found", path: "/api/v1/targets/" + targetID.String() + "/scans",
+			mutate: func(store *apiScanStoreStub) {
+				store.list = func(context.Context, uuid.UUID) ([]scan.Scan, error) { return nil, scan.ErrNotFound }
+			},
+		},
+		{
+			name: "transactions scan not found", path: "/api/v1/scans/" + scanID.String() + "/transactions",
+			mutate: func(store *apiScanStoreStub) {
+				store.get = func(context.Context, uuid.UUID) (scan.Scan, error) { return scan.Scan{}, scan.ErrNotFound }
+				store.transactions = func(context.Context, uuid.UUID) ([]scan.HTTPTransaction, error) {
+					t.Fatal("ListTransactions called for missing scan")
+					return nil, nil
+				}
+			},
+		},
+		{
+			name: "transactions unavailable", path: "/api/v1/scans/" + scanID.String() + "/transactions",
+			mutate: func(store *apiScanStoreStub) {
+				store.transactions = func(context.Context, uuid.UUID) ([]scan.HTTPTransaction, error) {
+					return nil, scan.ErrUnavailable
+				}
+			},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			store := defaultAPIScanStore()
+			test.mutate(&store)
+			response := serve(testScanRouter(store, defaultAPIScanRunner(), io.Discard), http.MethodGet, test.path)
+			wantStatus, wantCode := http.StatusNotFound, "SCAN_NOT_FOUND"
+			if test.name == "transactions unavailable" {
+				wantStatus, wantCode = http.StatusServiceUnavailable, "SCAN_UNAVAILABLE"
+			}
+			assertAPIError(t, response, wantStatus, wantCode)
+		})
+	}
+}
+
+func TestScanEmptyListsEncodeAsArrays(t *testing.T) {
+	router := testScanRouter(defaultAPIScanStore(), defaultAPIScanRunner(), io.Discard)
+	targetID := uuid.NewString()
+	scanID := uuid.NewString()
+	for _, path := range []string{
+		"/api/v1/targets/" + targetID + "/scans",
+		"/api/v1/scans/" + scanID + "/transactions",
+	} {
+		response := serve(router, http.MethodGet, path)
+		if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "[]") {
+			t.Fatalf("%s: status = %d, body = %s", path, response.Code, response.Body.String())
+		}
+	}
+}
+
+func defaultAPIScanStore() apiScanStoreStub {
+	return apiScanStoreStub{
+		get: func(_ context.Context, id uuid.UUID) (scan.Scan, error) {
+			return completeAPIScan(id, uuid.New()), nil
+		},
+		list: func(context.Context, uuid.UUID) ([]scan.Scan, error) {
+			return []scan.Scan{}, nil
+		},
+		transactions: func(context.Context, uuid.UUID) ([]scan.HTTPTransaction, error) {
+			return []scan.HTTPTransaction{}, nil
+		},
+	}
+}
+
+func defaultAPIScanRunner() apiScanRunnerFunc {
+	return func(_ context.Context, id uuid.UUID) (scan.Scan, error) {
+		return completeAPIScan(uuid.New(), id), nil
+	}
+}
+
+func completeAPIScan(publicID, targetID uuid.UUID) scan.Scan {
+	finalURL := "https://example.com/final"
+	status := http.StatusOK
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	return scan.Scan{
+		ID:              1,
+		PublicID:        publicID,
+		TargetID:        2,
+		TargetPublicID:  targetID,
+		Status:          scan.StatusCompleted,
+		InitialURL:      "https://example.com/start",
+		FinalURL:        &finalURL,
+		FinalHTTPStatus: &status,
+		ResolvedIP:      netip.MustParseAddr("203.0.113.20"),
+		ScannerVersion:  scan.ScannerVersion,
+		StartedAt:       now,
+		CompletedAt:     &now,
+		CreatedAt:       now,
+	}
+}
+
+func testScanRouter(store scanStore, runner scanRunner, logOutput io.Writer) http.Handler {
+	return NewRouterWithScans(
+		pingerFunc(func(context.Context) error { return nil }),
+		defaultTargetStoreStub(),
+		store,
+		runner,
+		time.Second,
+		slog.New(slog.NewTextHandler(logOutput, nil)),
+	)
+}
+
+func serve(handler http.Handler, method, path string) *httptest.ResponseRecorder {
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(method, path, nil))
+	return response
+}
+
+func decodeResponse(t *testing.T, response *httptest.ResponseRecorder, destination any) {
+	t.Helper()
+	if err := json.Unmarshal(response.Body.Bytes(), destination); err != nil {
+		t.Fatalf("decode response %q: %v", response.Body.String(), err)
+	}
+}
+
+func assertAPIError(t *testing.T, response *httptest.ResponseRecorder, status int, code string) {
+	t.Helper()
+	if response.Code != status || !strings.Contains(response.Body.String(), `"`+code+`"`) {
+		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
+	}
+	requestID := response.Header().Get("X-Request-ID")
+	if requestID == "" || !strings.Contains(response.Body.String(), requestID) {
+		t.Fatalf("request ID missing: headers=%v body=%s", response.Header(), response.Body.String())
+	}
+}

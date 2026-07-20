@@ -1,0 +1,365 @@
+package scan
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/netip"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/webguard-auditor/webguard-auditor/backend/internal/target"
+)
+
+type Repository struct {
+	pool *pgxpool.Pool
+}
+
+func NewRepository(pool *pgxpool.Pool) *Repository {
+	return &Repository{pool: pool}
+}
+
+func (repository *Repository) Create(ctx context.Context, item target.Target) (Scan, error) {
+	if item.ID <= 0 || item.PublicID == uuid.Nil || item.NormalisedURL == "" || !item.AuthorisationConfirmed {
+		return Scan{}, ErrInvalid
+	}
+	const query = `
+		INSERT INTO scans (target_id, status, initial_url, scanner_version)
+		VALUES ($1, $2, $3, $4)
+		RETURNING id, public_id::text, status, initial_url, scanner_version, started_at, created_at`
+	var (
+		result       Scan
+		publicIDText string
+	)
+	err := repository.pool.QueryRow(
+		ctx, query, item.ID, StatusRunning, item.NormalisedURL, ScannerVersion,
+	).Scan(
+		&result.ID,
+		&publicIDText,
+		&result.Status,
+		&result.InitialURL,
+		&result.ScannerVersion,
+		&result.StartedAt,
+		&result.CreatedAt,
+	)
+	if err != nil {
+		return Scan{}, fmt.Errorf("create scan: %w", err)
+	}
+	result.PublicID, err = uuid.Parse(publicIDText)
+	if err != nil {
+		return Scan{}, errors.New("database returned an invalid scan public ID")
+	}
+	result.TargetID = item.ID
+	result.TargetPublicID = item.PublicID
+	return result, nil
+}
+
+func (repository *Repository) Finish(ctx context.Context, scanID int64, outcome Outcome) error {
+	if scanID <= 0 || !terminalStatus(outcome.Status) {
+		return ErrInvalid
+	}
+	tx, err := repository.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin scan completion: %w", err)
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+
+	for _, transaction := range outcome.Transactions {
+		headers, err := json.Marshal(transaction.ResponseHeaders)
+		if err != nil {
+			return fmt.Errorf("encode transaction headers: %w", err)
+		}
+		var resolvedIP any
+		if transaction.ResolvedIP.IsValid() {
+			resolvedIP = transaction.ResolvedIP.String()
+		}
+		var redirectLocation any
+		if transaction.RedirectLocation != "" {
+			redirectLocation = transaction.RedirectLocation
+		}
+		const insertTransaction = `
+			INSERT INTO http_transactions (
+				scan_id, sequence, request_url, method, resolved_ip,
+				response_status, response_headers, response_timestamp,
+				redirect_location, duration_ms, tls_used, cross_host, https_downgrade
+			)
+			VALUES ($1, $2, $3, $4, $5::inet, $6, $7::jsonb, $8, $9, $10, $11, $12, $13)`
+		if _, err := tx.Exec(
+			ctx,
+			insertTransaction,
+			scanID,
+			transaction.Sequence,
+			transaction.RequestURL,
+			transaction.Method,
+			resolvedIP,
+			transaction.ResponseStatus,
+			headers,
+			transaction.ResponseTimestamp,
+			redirectLocation,
+			max(transaction.Duration.Milliseconds(), 0),
+			transaction.TLSUsed,
+			transaction.CrossHost,
+			transaction.HTTPSDowngrade,
+		); err != nil {
+			return fmt.Errorf("persist HTTP transaction: %w", err)
+		}
+	}
+
+	for _, finding := range outcome.Findings {
+		evidence, err := json.Marshal(finding.Evidence)
+		if err != nil {
+			return fmt.Errorf("encode finding evidence: %w", err)
+		}
+		references, err := json.Marshal(finding.References)
+		if err != nil {
+			return fmt.Errorf("encode finding references: %w", err)
+		}
+		const insertFinding = `
+			INSERT INTO findings (
+				scan_id, sequence, rule_id, rule_version, title, category, severity,
+				confidence, affected_url, evidence, explanation, impact, remediation,
+				reference_urls
+			)
+			VALUES (
+				$1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $12, $13,
+				$14::jsonb
+			)`
+		if _, err := tx.Exec(
+			ctx, insertFinding, scanID, finding.Sequence, finding.RuleID, finding.RuleVersion,
+			finding.Title, finding.Category, finding.Severity, finding.Confidence,
+			finding.AffectedURL, evidence, finding.Explanation, finding.Impact,
+			finding.Remediation, references,
+		); err != nil {
+			return fmt.Errorf("persist finding: %w", err)
+		}
+	}
+
+	var finalURL, finalStatus, resolvedIP, errorCode, errorMessage any
+	if outcome.FinalURL != "" {
+		finalURL = outcome.FinalURL
+	}
+	if outcome.FinalHTTPStatus != 0 {
+		finalStatus = outcome.FinalHTTPStatus
+	}
+	if outcome.ResolvedIP.IsValid() {
+		resolvedIP = outcome.ResolvedIP.String()
+	}
+	if outcome.ErrorCode != "" {
+		errorCode = outcome.ErrorCode
+	}
+	if outcome.ErrorMessage != "" {
+		errorMessage = outcome.ErrorMessage
+	}
+	const updateScan = `
+		UPDATE scans
+		SET status = $2,
+			final_url = $3,
+			final_http_status = $4,
+			resolved_ip = $5::inet,
+			error_code = $6,
+			error_message = $7,
+			completed_at = CURRENT_TIMESTAMP
+		WHERE id = $1 AND status = 'running'`
+	command, err := tx.Exec(
+		ctx, updateScan, scanID, outcome.Status, finalURL, finalStatus, resolvedIP, errorCode, errorMessage,
+	)
+	if err != nil {
+		return fmt.Errorf("complete scan: %w", err)
+	}
+	if command.RowsAffected() != 1 {
+		return ErrNotFound
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit scan completion: %w", err)
+	}
+	return nil
+}
+
+func (repository *Repository) GetByPublicID(ctx context.Context, publicID uuid.UUID) (Scan, error) {
+	if publicID == uuid.Nil {
+		return Scan{}, ErrInvalid
+	}
+	const query = `
+		SELECT s.id, s.public_id::text, s.target_id, t.public_id::text, s.status,
+			s.initial_url, s.final_url, s.final_http_status, host(s.resolved_ip),
+			s.error_code, s.error_message, s.scanner_version,
+			s.started_at, s.completed_at, s.created_at
+		FROM scans s
+		JOIN targets t ON t.id = s.target_id
+		WHERE s.public_id = $1`
+	result, err := scanRow(repository.pool.QueryRow(ctx, query, publicID.String()))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Scan{}, ErrNotFound
+	}
+	if err != nil {
+		return Scan{}, fmt.Errorf("retrieve scan: %w", err)
+	}
+	return result, nil
+}
+
+func (repository *Repository) ListByTargetPublicID(ctx context.Context, targetPublicID uuid.UUID) ([]Scan, error) {
+	if targetPublicID == uuid.Nil {
+		return nil, ErrInvalid
+	}
+	const query = `
+		SELECT s.id, s.public_id::text, s.target_id, t.public_id::text, s.status,
+			s.initial_url, s.final_url, s.final_http_status, host(s.resolved_ip),
+			s.error_code, s.error_message, s.scanner_version,
+			s.started_at, s.completed_at, s.created_at
+		FROM scans s
+		JOIN targets t ON t.id = s.target_id
+		WHERE t.public_id = $1
+		ORDER BY s.created_at DESC, s.id DESC`
+	rows, err := repository.pool.Query(ctx, query, targetPublicID.String())
+	if err != nil {
+		return nil, fmt.Errorf("list scans: %w", err)
+	}
+	defer rows.Close()
+	results := make([]Scan, 0)
+	for rows.Next() {
+		result, err := scanRow(rows)
+		if err != nil {
+			return nil, fmt.Errorf("list scans: %w", err)
+		}
+		results = append(results, result)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list scans: %w", err)
+	}
+	return results, nil
+}
+
+func (repository *Repository) ListTransactions(ctx context.Context, scanPublicID uuid.UUID) ([]HTTPTransaction, error) {
+	if scanPublicID == uuid.Nil {
+		return nil, ErrInvalid
+	}
+	const query = `
+		SELECT tx.id, tx.scan_id, tx.sequence, tx.request_url, tx.method,
+			host(tx.resolved_ip), tx.response_status, tx.response_headers,
+			tx.response_timestamp, COALESCE(tx.redirect_location, ''),
+			tx.duration_ms, tx.tls_used, tx.cross_host, tx.https_downgrade
+		FROM http_transactions tx
+		JOIN scans s ON s.id = tx.scan_id
+		WHERE s.public_id = $1
+		ORDER BY tx.sequence`
+	rows, err := repository.pool.Query(ctx, query, scanPublicID.String())
+	if err != nil {
+		return nil, fmt.Errorf("list HTTP transactions: %w", err)
+	}
+	defer rows.Close()
+	results := make([]HTTPTransaction, 0)
+	for rows.Next() {
+		var (
+			result      HTTPTransaction
+			resolvedIP  pgtype.Text
+			headersJSON []byte
+			durationMS  int64
+		)
+		if err := rows.Scan(
+			&result.ID,
+			&result.ScanID,
+			&result.Sequence,
+			&result.RequestURL,
+			&result.Method,
+			&resolvedIP,
+			&result.ResponseStatus,
+			&headersJSON,
+			&result.ResponseTimestamp,
+			&result.RedirectLocation,
+			&durationMS,
+			&result.TLSUsed,
+			&result.CrossHost,
+			&result.HTTPSDowngrade,
+		); err != nil {
+			return nil, fmt.Errorf("list HTTP transactions: %w", err)
+		}
+		if resolvedIP.Valid {
+			result.ResolvedIP, err = netip.ParseAddr(resolvedIP.String)
+			if err != nil {
+				return nil, errors.New("database returned an invalid transaction address")
+			}
+		}
+		if err := json.Unmarshal(headersJSON, &result.ResponseHeaders); err != nil {
+			return nil, errors.New("database returned invalid transaction headers")
+		}
+		result.Duration = time.Duration(durationMS) * time.Millisecond
+		results = append(results, result)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list HTTP transactions: %w", err)
+	}
+	return results, nil
+}
+
+func scanRow(row pgx.Row) (Scan, error) {
+	var (
+		result             Scan
+		publicIDText       string
+		targetPublicIDText string
+		finalURL           pgtype.Text
+		finalStatus        pgtype.Int4
+		resolvedIP         pgtype.Text
+		errorCode          pgtype.Text
+		errorMessage       pgtype.Text
+		completedAt        pgtype.Timestamptz
+	)
+	if err := row.Scan(
+		&result.ID,
+		&publicIDText,
+		&result.TargetID,
+		&targetPublicIDText,
+		&result.Status,
+		&result.InitialURL,
+		&finalURL,
+		&finalStatus,
+		&resolvedIP,
+		&errorCode,
+		&errorMessage,
+		&result.ScannerVersion,
+		&result.StartedAt,
+		&completedAt,
+		&result.CreatedAt,
+	); err != nil {
+		return Scan{}, err
+	}
+	var err error
+	result.PublicID, err = uuid.Parse(publicIDText)
+	if err != nil {
+		return Scan{}, errors.New("database returned an invalid scan public ID")
+	}
+	result.TargetPublicID, err = uuid.Parse(targetPublicIDText)
+	if err != nil {
+		return Scan{}, errors.New("database returned an invalid target public ID")
+	}
+	if finalURL.Valid {
+		result.FinalURL = &finalURL.String
+	}
+	if finalStatus.Valid {
+		value := int(finalStatus.Int32)
+		result.FinalHTTPStatus = &value
+	}
+	if resolvedIP.Valid {
+		result.ResolvedIP, err = netip.ParseAddr(resolvedIP.String)
+		if err != nil {
+			return Scan{}, errors.New("database returned an invalid scan address")
+		}
+	}
+	if errorCode.Valid {
+		result.ErrorCode = &errorCode.String
+	}
+	if errorMessage.Valid {
+		result.ErrorMessage = &errorMessage.String
+	}
+	if completedAt.Valid {
+		result.CompletedAt = &completedAt.Time
+	}
+	return result, nil
+}
+
+func terminalStatus(status Status) bool {
+	return status == StatusCompleted || status == StatusFailed || status == StatusCancelled
+}
