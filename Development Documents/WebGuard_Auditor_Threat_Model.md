@@ -388,9 +388,10 @@ The scanner may exhaust:
 Implemented; human review pending. Per-request limits are supplemented by a
 scan-wide deadline, five-redirect cap, canonical loop detection, cancellation,
 response cleanup, panic recovery, and bounded process-local concurrency. Phase
-10 production rules retain the finding field, evidence-item, and encoded JSON
-bounds before persistence and bound malformed header interpretation. A
-distributed deployment will require shared queue controls.
+11 CSP parsing additionally caps input at 16 headers per type, 8192 bytes per
+header, 32768 total bytes, 128 directives per policy, 256 tokens per directive,
+1024 bytes per token, and 128 diagnostics; every CSP rule is capped at 64
+findings. A distributed deployment will require shared queue controls.
 
 ### TM-007 — Stored cross-site scripting
 
@@ -426,11 +427,13 @@ An attacker may execute code in the browser of an analyst reviewing the scan.
 
 **Status**
 
-Implemented; human review pending. React renders transaction metadata and Phase
-10 findings as text. Rule inputs are cloned, and finding fields/evidence are
-validated, control-stripped, bounded, and redacted before persistence.
-Hostile script- and image-like transaction and finding values remain inert in
-frontend tests. Manual rendering review and a production CSP remain pending.
+Implemented; human review pending. React renders transaction metadata and
+findings as text. Rule inputs are cloned, and finding fields/evidence are
+validated, control-stripped, bounded, and redacted before persistence. Phase 11
+CSP findings describe a target's defence-in-depth configuration; they neither
+execute browser behavior nor prove XSS. Hostile script- and image-like values
+remain inert in frontend tests. Manual rendering review and a production CSP
+for WebGuard itself remain pending.
 
 ### TM-008 — Log injection
 
@@ -463,11 +466,11 @@ An attacker may forge log entries, corrupt log formatting, or hide malicious act
 **Status**
 
 Implemented; human review pending. Logs contain generated IDs, status, duration,
-and fixed event names rather than target-controlled response fields. Phase 10
-production rules use the existing control removal and secret-like evidence
-redaction boundary, and evaluator failures do not expose raw errors. Logging
-controls must be revisited when reports are added; manual review remains
-pending.
+and fixed event names rather than target-controlled response fields. Phase 11
+CSP diagnostics and findings strip controls, bound retained text, and use the
+existing secret-like evidence redaction boundary; evaluator failures do not
+expose raw errors. Logging controls must be revisited when reports are added;
+manual review remains pending.
 
 ### TM-009 — Sensitive cookie or token disclosure
 
@@ -507,10 +510,11 @@ Sensitive tokens could be exposed through:
 
 Implemented for scan and finding persistence; human review pending. Cookie,
 authentication, API-key, token, secret, and password-like finding evidence is
-redacted; response bodies and URL query values are omitted. Phase 10 disclosure
-rules have sensitive-value regression coverage, and the findings API returns
-only the validated persisted model. Reports remain unimplemented and are a
-later threat-model checkpoint.
+redacted; response bodies and URL query values are omitted. Phase 11 CSP
+evidence also redacts nonce and hash payloads, URL queries and fragments,
+credentials, and secret-like text. The findings API returns only the validated
+persisted model. Reports remain unimplemented and are a later threat-model
+checkpoint.
 
 ### TM-010 — SQL injection
 
@@ -724,9 +728,10 @@ An attacker may compromise the application, build process, or deployment artefac
 
 Implemented; human review and hosted verification remain pending. Lock files,
 pinned build inputs, local module verification, frontend audit, and Gitleaks
-checks are present. Phase 10's latest `govulncheck` baseline attempt was blocked
-by Windows sandbox `Access denied` and is not a pass. Container vulnerability
-scanning also remains unconfigured, so this threat is not Mitigated.
+checks are present. `govulncheck` was not rerun successfully for Phase 11 and
+remains blocked from the baseline Windows sandbox attempt; it is not a pass.
+Container vulnerability scanning also remains unconfigured, so this threat is
+not Mitigated.
 
 ### TM-016 — Insecure AI-generated code
 
@@ -761,12 +766,13 @@ Security weaknesses may be introduced more quickly and accepted without adequate
 
 **Status**
 
-Ongoing; Phase 10 human review pending. The production rules, findings
-persistence/API, and hostile-markup UI have focused deterministic,
-malformed-input, redaction, persistence, error-path, and inert-rendering tests
-plus AI-assisted record SR-026-02. This does not replace required human review.
-The normal phase-transition requirement remains; Phase 11 will proceed
-immediately only under explicit user override, which is not review evidence.
+Ongoing; Phase 11 human review pending. The bounded deterministic CSP parser and
+13 CSP rules have focused multi-header, duplicate, malformed-input, bounds,
+redaction, cancellation, and adversarial-input tests plus dedicated AI security
+review record SR-026-03, which found no medium, high, or critical issues. This
+does not replace required human review. Phase 11 is complete; Phase 12 is next
+in the plan but is not assigned, and the stop-at-phase-boundary rule remains in
+force.
 
 ## 8. Security Assumptions
 
@@ -790,6 +796,8 @@ Even after controls are implemented, some risks will remain:
 - A scanned website may interpret repeated requests as suspicious.
 - DNS and network behaviour may differ between test and production environments.
 - Some security-header findings require human context.
+- CSP findings are defence-in-depth configuration signals and do not prove XSS
+  or exploitability.
 - CORS behaviour may vary by route, origin, method, or authentication state.
 - TLS inspection will not provide a complete cryptographic assessment.
 - Users may falsely confirm that they are authorised.

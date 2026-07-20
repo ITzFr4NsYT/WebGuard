@@ -606,9 +606,8 @@ finding-markup states.
 
 Human review is pending. Phase 10 controls remain Implemented or Ongoing, not
 Verified or Mitigated. AI-assisted review record SR-026-02 does not replace
-manual review. The normal phase-transition note remains in force; Phase 11 will
-follow immediately only because the user explicitly overrode that transition
-gate, and the override is not review evidence.
+manual review. Phase 11 subsequently proceeded under explicit user override;
+that override was not review evidence and did not change the security status.
 
 ### Security decisions
 
@@ -662,3 +661,81 @@ gate, and the override is not review evidence.
 - Hosted CI and human review: not completed.
 - A dedicated AI-assisted security review found no medium, high, or critical
   security defects; separate human review remains pending.
+
+---
+
+## Phase 11 — Content Security Policy Analysis
+
+### Task
+
+Starting from baseline commit `786e543`, add bounded deterministic parsing and
+defensive analysis of enforced and report-only Content Security Policy headers.
+
+### AI contribution
+
+Added a dedicated CSP parser and 13 registered rules: missing enforcement;
+report-only without enforcement; missing `default-src`, `object-src`,
+`base-uri`, or `frame-ancestors`; unsafe inline execution; unsafe dynamic
+evaluation; wildcard sources; plain HTTP sources; broad scheme sources;
+duplicate directives; and invalid or suspicious syntax.
+
+The parser handles each enforced and report-only header field as a separate
+policy. It preserves browser-compatible first-directive-wins behavior while
+emitting diagnostics for duplicates. Processing is capped at 16 headers per
+type, 8192 bytes per header, 32768 total bytes, 128 directives per policy, 256
+tokens per directive, 1024 bytes per token, and 128 diagnostics. Each CSP rule
+emits at most 64 findings.
+
+### Human verification
+
+Human review and hosted CI are pending. Phase 11 controls remain Implemented or
+Ongoing, not Verified, and linked threats remain Implemented or Ongoing, not
+Mitigated. The dedicated AI security review found no medium, high, or critical
+issues but does not replace human review.
+
+Phase 11 is complete. Phase 12 is the next planned phase but is not assigned;
+the stop-at-phase-boundary rule remains in force.
+
+### Security decisions
+
+- CSP analysis remains passive and defensive and uses only the final bounded
+  response transaction.
+- Multiple enforced policies are retained independently, as are multiple
+  report-only policies; report-only policy does not count as enforcement.
+- The first occurrence of a duplicate directive is effective, with later
+  occurrences represented by bounded diagnostics.
+- Nonce and hash payloads, URL queries and fragments, credentials, and
+  secret-like evidence are redacted before finding construction.
+- CSP is described as defence in depth that complements, but does not replace,
+  output encoding and secure input handling.
+- No finding claims that missing or weak CSP proves XSS, script injection, or
+  exploitability.
+
+### Problems identified and corrections
+
+- `govulncheck` was not rerun successfully. It remains blocked from the baseline
+  Windows sandbox attempt and is not counted as a Phase 11 pass.
+- Phase 10 documentation described only ten production rules and named Phase 11
+  as next. Authoritative records were updated to include the 13 CSP rules and
+  to stop before unassigned Phase 12.
+
+### Tests and evidence
+
+- `gofmt -l .`: passed.
+- `go mod verify`: passed.
+- `go vet ./...`: passed.
+- With `WEBGUARD_TEST_DATABASE_URL` set,
+  `go test -p 1 ./... -count=1`: passed, including `internal/csp`.
+- `go build ./cmd/api` and `go build ./cmd/migrate`: passed.
+- CSP parser and rule tests covering multi-header enforced/report-only
+  handling, duplicates, syntax, limits, determinism, cancellation, adversarial
+  input, and evidence redaction: passed.
+- Frontend format, lint, type-check, 9 tests, build, and `npm audit`: passed;
+  audit reported 0 vulnerabilities.
+- `docker compose config` and Compose image builds: passed.
+- Gitleaks: passed with no leaks.
+- IDE lint diagnostics: none.
+- Dedicated AI security review: no medium, high, or critical issues.
+- `govulncheck`: not passed; not rerun successfully and remains blocked from the
+  baseline Windows sandbox attempt.
+- Hosted CI and human review: not completed.

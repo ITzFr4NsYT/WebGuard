@@ -5,17 +5,17 @@
 - **Date:** 2026-07-20
 - **Agent or model:** GPT-5.6 Sol
 - **Branch:** `master`
-- **Baseline commit:** `d572a6f`
-- **Session objective:** Document completed Phase 10 — production header and transport rules plus findings retrieval/display.
+- **Baseline commit:** `786e543`
+- **Session objective:** Document completed Phase 11 — bounded deterministic CSP parsing and 13 CSP rules.
 
 ## 2. Current Project Status
 
-- **Current development area:** Production rules and findings presentation
-- **Current objective:** Ten bounded production checks, persisted findings retrieval, safe frontend display, tests, and security evidence
+- **Current development area:** Content Security Policy analysis
+- **Current objective:** Bounded multi-header CSP parsing, 13 defensive rules, redacted evidence, tests, and security review
 - **Objective status:** Complete
-- **Last completed objective:** Phase 10 — Basic Header and Transport Checks
-- **Next assigned objective:** Phase 11 under explicit user override; preserve the normal human-review phase gate and do not treat the override as verification evidence
-- **Overall repository state:** Operational target and synchronous scan workflows, ten production header/transport rules, constrained immutable finding persistence, a findings GET API, and safe frontend findings display
+- **Last completed objective:** Phase 11 — Content Security Policy Analysis
+- **Next planned objective:** Phase 12, not assigned; stop at the phase boundary
+- **Overall repository state:** Operational target and synchronous scan workflows, ten Phase 10 header/transport rules plus 13 CSP rules, constrained immutable finding persistence, a findings GET API, and safe frontend findings display
 
 ## 3. Repository State
 
@@ -45,6 +45,12 @@
   enforcement/downgrade, HSTS presence/syntax/max-age,
   X-Content-Type-Options, Referrer-Policy, X-Frame-Options, Server, and
   X-Powered-By.
+- Bounded deterministic CSP parser for multiple enforced and report-only header
+  fields, with first-directive-wins duplicate handling and diagnostics.
+- Thirteen registered CSP rules covering missing enforcement; report-only
+  without enforcement; missing `default-src`, `object-src`, `base-uri`, and
+  `frame-ancestors`; unsafe inline/eval, wildcard, plain HTTP, and broad scheme
+  sources; duplicate directives; and invalid or suspicious syntax.
 - Ordered persisted findings retrieval through
   `GET /api/v1/scans/{scanId}/findings`.
 - Frontend findings loading, error, empty, and detail display with inert
@@ -52,7 +58,7 @@
 
 ### Components not implemented
 
-- Additional advanced rules, authentication and tenant isolation, rate
+- Phase 12 and later advanced rules, authentication and tenant isolation, rate
   limiting, exports, reports, comparison, background/distributed workers, and
   demo target.
 
@@ -118,6 +124,14 @@
   image-like finding values remain inert.
 - Recorded Phase 10 validation and AI-assisted review SR-026-02 without
   promoting any requirement to Verified or threat to Mitigated.
+- Added the Phase 11 CSP parser with deterministic handling of separate
+  enforced and report-only policies and first-duplicate-wins diagnostics.
+- Registered 13 bounded passive CSP rules and added focused parser/rule tests.
+- Added nonce/hash/query/credential/secret evidence redaction and defence-in-
+  depth wording that makes no XSS or exploitability claim.
+- Recorded Phase 11 validation and dedicated AI security review SR-026-03,
+  which found no medium, high, or critical issues, without promoting any
+  requirement to Verified or threat to Mitigated.
 
 ## 5. Architecture and Security Decisions
 
@@ -152,8 +166,8 @@
   and revalidates every hop before invoking it, with a hard maximum of five.
 - Responses are collected within configured header/body limits under an overall deadline and closed before the client returns.
 - Rules execute after bounded scan collection against a deep copy of the
-  transaction headers. Production registers ten deterministic passive
-  header/transport rules.
+  transaction headers. Production registers ten deterministic Phase 10
+  header/transport rules plus 13 deterministic passive CSP rules.
 - Finding construction is the mandatory validation/redaction boundary. Rule ID,
   version, evidence, explanation, impact, remediation, and references are
   required; values are bounded before database access.
@@ -165,6 +179,15 @@
 - Header rules inspect only the final bounded transaction; HSTS rules apply only
   to HTTPS final responses. HTTPS downgrade analysis uses recorded redirect
   metadata.
+- CSP header fields are located case-insensitively. Up to 16 enforced and 16
+  report-only values are parsed as separate policies under a shared 32768-byte
+  cap, with 8192 bytes per header, 128 directives per policy, 256 tokens per
+  directive, 1024 bytes per token, and 128 diagnostics.
+- CSP semantics retain the first duplicate directive and diagnose later
+  occurrences. Each CSP rule emits no more than 64 findings.
+- CSP evidence redacts nonce/hash payloads, URL queries/fragments, credentials,
+  and secret-like text. CSP is defence in depth and a finding does not prove XSS
+  or exploitability.
 - Finding API errors use the existing sanitised envelope, and React renders
   finding values as text without raw HTML.
 
@@ -216,7 +239,7 @@ dependency details are not returned.
 | `go build ./cmd/api` | Passed | Local backend build |
 | `go build ./cmd/migrate` | Passed | Dedicated migration binary build |
 | `go mod verify` | Passed | All modules verified |
-| `govulncheck` | Blocked | Not a Phase 10 pass; latest baseline attempt failed with Windows sandbox `Access denied` |
+| `govulncheck` | Blocked | Not rerun successfully for Phase 11; remains blocked from the baseline Windows sandbox attempt |
 | `TestNormaliseURL` / `TestNewCreateParams` | Passed | URL schemes, credentials, hosts, controls, length, fragments, IDNA, and canonicalisation |
 | Target API tests | Passed | CRUD routes, body bounds, authorisation, request IDs, and sanitised dependency failures |
 | `TestPhase2Database` | Passed | Migration up/down/up, create/list/retrieve/delete, public IDs, not-found behavior, and authorisation constraints |
@@ -230,7 +253,7 @@ dependency details are not returned.
 | `docker compose up --build --detach` | Passed | Migration completed; frontend, backend, and PostgreSQL started |
 | Compose migration service | Passed | Exited 0 before API startup; migration version 3 current |
 | Compose health checks | Passed | PostgreSQL, backend, and frontend healthy |
-| Gitleaks | Passed | No leaks found in the Phase 10 scan |
+| Gitleaks | Passed | No leaks found in the Phase 11 scan |
 | Target API proxy exercise | Passed | Created, listed, retrieved, and deleted a target; fragment/casing normalisation confirmed |
 | Static no-network review | Passed | Target package contains no DNS resolver, dialer, or HTTP client |
 | Phase 4 focused tests | Passed | IPv4/IPv6 blocked categories, explicit range boundaries, mapped forms, malformed inputs, normalisation, metadata precedence, and public positives |
@@ -278,14 +301,23 @@ dependency details are not returned.
 | Final Phase 10 Compose checks | Passed | Compose configuration and image builds passed |
 | Final Phase 10 Gitleaks scan | Passed | No leaks found |
 | Phase 10 vulnerability analysis | Incomplete | `govulncheck` latest baseline attempt blocked by Windows sandbox `Access denied`; not counted as a pass |
+| Phase 11 CSP parser | Passed | Deterministic multi-header enforced/report-only parsing, first-duplicate-wins semantics, syntax diagnostics, limits, and adversarial input |
+| Phase 11 CSP rules | Passed | All 13 registered rules, deterministic output, cancellation, per-rule finding caps, and nonce/hash/query/secret evidence redaction |
+| Final Phase 11 backend suite | Passed | Formatting, module verification, vet, serial uncached PostgreSQL-backed tests including `internal/csp`, and both command builds |
+| Final Phase 11 frontend suite | Passed | Format, lint, type-check, 9 tests, build, and audit with 0 vulnerabilities |
+| Final Phase 11 Compose checks | Passed | Compose configuration and image builds passed |
+| Final Phase 11 Gitleaks scan | Passed | No leaks found |
+| Phase 11 IDE lint | Passed | No diagnostics |
+| Phase 11 AI security review SR-026-03 | Passed | No medium, high, or critical issues; human review remains pending |
+| Phase 11 vulnerability analysis | Incomplete | `govulncheck` was not rerun successfully and remains blocked from the baseline Windows sandbox attempt |
 
 ### Checks not run
 
 - Hosted GitHub Actions: not run because no remote exists.
 - Container vulnerability scan: not configured in baseline CI and not run locally.
 - End-to-end browser automation: not configured; the scan workflow was exercised through the live API and covered by React integration tests.
-- Phase 10 `govulncheck`: latest baseline attempt was blocked by Windows sandbox
-  `Access denied`; rerun in a suitable environment before review is closed.
+- Phase 11 `govulncheck`: not rerun successfully; remains blocked from the
+  baseline Windows sandbox attempt and must be rerun in a suitable environment.
 
 ## 10. Dependencies and Configuration
 
@@ -333,34 +365,34 @@ dependency details are not returned.
   failure-isolation, and process-local concurrency evidence.
 - Authentication, tenant isolation, shared/distributed concurrency, and
   rate-limiting controls remain deferred or planned for later phases.
-- Phase 10 controls remain Implemented or Ongoing, not Verified or Mitigated,
+- Phase 11 controls remain Implemented or Ongoing, not Verified or Mitigated,
   because human review is pending.
-- Phase 10 adds ten production rules and findings API/UI, but findings are
-  configuration signals that can require context and may produce false
-  positives or negatives. Reports and SR-022 report generation do not exist.
-- Hosted CI has not run. Phase 10 Gitleaks passed, but `govulncheck` did not:
-  its latest baseline attempt was blocked by Windows sandbox `Access denied`.
-- Baseline commit for Phase 10 is `d572a6f`; no Phase 10 commit was created.
+- CSP findings are defence-in-depth configuration signals that can require
+  context and may produce false positives or negatives; they do not prove XSS
+  or exploitability. Reports and SR-022 report generation do not exist.
+- Hosted CI has not run. Phase 11 Gitleaks passed, but `govulncheck` was not
+  rerun successfully and remains blocked from the baseline Windows sandbox
+  attempt.
+- Baseline commit for Phase 11 is `786e543`; no commit was created.
 
 ## 12. Blockers and Incomplete Work
 
-No Phase 10 implementation blocker remains. Human review is the normal phase
-gate. The explicit user override authorises the immediate Phase 11 transition
-but does not satisfy review or verification requirements. The material release
-boundary is operational:
+No Phase 11 implementation blocker remains. Human review and hosted CI are
+pending, and `govulncheck` remains blocked from the baseline Windows sandbox
+attempt. Phase 12 is planned but not assigned; the stop-at-phase-boundary rule
+remains in force. The material release boundary is operational:
 without authentication and tenant controls, this build must remain loopback-only
 and must not be deployed publicly or on a shared network.
 
 ## 13. Recommended Next Actions
 
-1. Begin the assigned Phase 11 work immediately under explicit user override,
-   while preserving the pending-human-review limitation in all security status.
-2. Complete human review of Phase 10 production rules, findings persistence/API,
-   and hostile-markup frontend rendering using review SR-026-02.
+1. Obtain explicit assignment before beginning planned Phase 12.
+2. Complete human review of the Phase 11 CSP parser and rules using review
+   SR-026-03, together with outstanding earlier-phase review.
 3. Rerun `govulncheck` in an environment not blocked by the Windows sandbox and
    run hosted CI when a remote is available; add container vulnerability
    scanning before release.
-4. Review and commit Phase 10 only if explicitly requested.
+4. Review and commit the completed work only if explicitly requested.
 
 ## 14. Useful Commands
 
@@ -401,7 +433,8 @@ npm run build
 | Scan domain | `backend/internal/scan/` | Lifecycle service, redaction, concurrency, persistence, and tests |
 | Scan migration | `backend/migrations/00002_create_scans.sql` | Scan and HTTP transaction schema |
 | Finding domain | `backend/internal/findings/` | Bounded/redacted finding model and tests |
-| Rules engine | `backend/internal/rules/` | Versioned registry, deterministic executor, ten production rules, and tests |
+| CSP parser | `backend/internal/csp/` | Bounded deterministic enforced/report-only policy parsing and diagnostics |
+| Rules engine | `backend/internal/rules/` | Versioned registry, deterministic executor, ten Phase 10 rules plus 13 CSP rules, and tests |
 | Findings migration | `backend/migrations/00003_create_findings.sql` | Constrained immutable finding schema |
 | Findings API | `backend/internal/api/scans.go`, `backend/internal/api/router.go` | Ordered persisted findings retrieval and safe errors |
 | Frontend workflow | `frontend/src/App.tsx`, `frontend/src/features/targets/`, `frontend/src/features/scans/` | Targets, scan actions, transactions, and safe finding display |
@@ -427,6 +460,7 @@ npm run build
 - [x] Phase 8 scan lifecycle, persistence, API, and frontend evidence
 - [x] Phase 9 rules engine, findings, migration 3, and review evidence
 - [x] Phase 10 production rules, findings API/UI, validation, and review evidence
+- [x] Phase 11 CSP parser, 13 rules, validation, and review evidence
 
 ## 17. Final Checklist
 
@@ -436,5 +470,6 @@ npm run build
 - [x] Failing attempts and corrections documented
 - [x] Security-sensitive decisions documented
 - [x] No known secrets or sensitive target data added
-- [x] Normal human-review phase gate preserved; immediate Phase 11 transition documented as explicit user override
-- [x] No Phase 10 commit created
+- [x] Normal human-review and stop-at-phase-boundary rules preserved
+- [x] Phase 12 recorded as planned but not assigned
+- [x] No commit created

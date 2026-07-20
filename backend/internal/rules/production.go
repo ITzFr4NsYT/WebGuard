@@ -53,6 +53,7 @@ func ProductionRules() []Rule {
 		newXFrameOptionsRule(),
 		newXPoweredByDisclosureRule(),
 	}
+	result = append(result, cspProductionRules()...)
 	slices.SortFunc(result, func(left, right Rule) int {
 		return strings.Compare(left.Metadata().ID, right.Metadata().ID)
 	})

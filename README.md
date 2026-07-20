@@ -6,16 +6,21 @@ scan workflow: a Go API, React frontend, PostgreSQL, versioned migrations,
 syntax-only URL normalisation, IP/DNS destination validation, pinned outbound
 HTTP connections, fully revalidated manual redirects, persisted scan
 transactions, and a deterministic versioned rules engine with constrained,
-immutable finding persistence. Phase 10 adds ten production header and
-transport rules plus findings retrieval and display.
+immutable finding persistence. Phase 11 adds a bounded deterministic Content
+Security Policy (CSP) parser and 13 CSP rules to the ten Phase 10 header and
+transport rules.
 
 Scanning is available only for registered targets whose authorisation was
 confirmed. Production scans evaluate HTTPS enforcement and downgrade behavior,
 HSTS presence, syntax, and max-age, X-Content-Type-Options, Referrer-Policy,
-X-Frame-Options, Server, and X-Powered-By. Persisted findings can be retrieved
-and displayed in the frontend. Authentication, exports, and reporting remain
-later work, so this local-development prototype is not approved for public
-deployment.
+X-Frame-Options, Server, X-Powered-By, and CSP. CSP checks cover missing
+enforcement; report-only policy without enforcement; missing `default-src`,
+`object-src`, `base-uri`, or `frame-ancestors`; unsafe inline or dynamic
+evaluation; wildcard, plain HTTP, and broad scheme sources; duplicate
+directives; and invalid or suspicious syntax. Persisted findings can be
+retrieved and displayed in the frontend. Authentication, exports, and reporting
+remain later work, so this local-development prototype is not approved for
+public deployment.
 
 ## Prerequisites
 
@@ -101,11 +106,15 @@ evidence.
 Migration `00003_create_findings.sql` stores rule IDs and versions in constrained
 finding rows and rejects updates to historical findings. Scan completion writes
 transactions, findings, and terminal state atomically. The production registry
-contains ten deterministic Phase 10 rules covering HTTPS enforcement/downgrade,
-HSTS presence/syntax/max-age, X-Content-Type-Options, Referrer-Policy,
-X-Frame-Options, Server, and X-Powered-By. Findings use only bounded,
-minimised/redacted scan data; rule output remains subject to human
-interpretation and Phase 10 manual review is pending.
+contains the ten deterministic Phase 10 header/transport rules plus 13 Phase 11
+CSP rules. The CSP parser handles multiple enforced and report-only header
+fields as separate policies and uses the first occurrence of a duplicate
+directive while emitting a diagnostic. Parsing is capped at 16 headers per
+type, 8192 bytes per header, 32768 bytes total, 128 directives per policy, 256
+tokens per directive, 1024 bytes per token, and 128 diagnostics; each CSP rule
+emits at most 64 findings. CSP evidence redacts nonce and hash values, URL
+queries, and secret-like text. Findings use only bounded, minimised/redacted
+scan data and remain subject to human interpretation.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
@@ -227,16 +236,20 @@ explicitly local-only and must not be used for shared or hosted deployments.
 - [`SECURITY_REVIEW.md`](Development%20Documents/SECURITY_REVIEW.md)
 - [`HANDOFF.md`](Development%20Documents/HANDOFF.md)
 
-## Phase 10 verification status
+## Phase 11 verification status
 
-Against baseline commit `d572a6f`, the Go formatting check, `go mod verify`,
+Against baseline commit `786e543`, the Go formatting check, `go mod verify`,
 `go vet ./...`, the serial uncached `WEBGUARD_TEST_DATABASE_URL` suite
-(`go test -p 1 ./... -count=1`), and both backend builds passed. Frontend
-format, lint, type-check, 9 tests, build, and `npm audit` passed with
-0 vulnerabilities. Compose configuration and image builds passed, and Gitleaks
-found no leaks.
+(`go test -p 1 ./... -count=1`, including `internal/csp`), and both backend
+builds passed. Frontend format, lint, type-check, 9 tests, build, and
+`npm audit` passed with 0 vulnerabilities. Compose configuration and image
+builds passed, Gitleaks found no leaks, and IDE lint diagnostics were clear. A
+dedicated AI security review found no medium, high, or critical issues.
 
-`govulncheck` is not a Phase 10 pass. Its latest baseline attempt was blocked by
-a Windows sandbox `Access denied` error. Hosted CI and human review remain
-pending. No Phase 10 control is claimed as Verified or Mitigated, and SR-022
-report generation remains unimplemented.
+`govulncheck` was not rerun successfully for Phase 11 and remains blocked from
+the baseline Windows sandbox attempt. Hosted CI and human review remain
+pending. No security requirement is promoted to Verified and no threat is
+promoted to Mitigated. CSP findings describe a defence-in-depth control and do
+not prove XSS or exploitability. Phase 11 is complete; Phase 12 is the next
+planned phase but is not assigned. The stop-at-phase-boundary rule remains in
+force.

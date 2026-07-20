@@ -378,8 +378,8 @@ cover hostile script- and image-like values; React renders those values inertly.
   by Windows sandbox `Access denied`, so vulnerability-analysis evidence
   remains incomplete for this phase.
 - The normal phase-transition note remains: security-sensitive work should
-  receive human review before the next phase. Phase 11 will proceed immediately
-  only under explicit user override, which is not review evidence.
+  receive human review before the next phase. Phase 11 subsequently proceeded
+  under explicit user override, which was not review evidence.
 
 ### Status
 
@@ -387,3 +387,83 @@ Phase 10 implementation and recorded automated validation are complete.
 Relevant controls remain Implemented or Ongoing, not Verified, and relevant
 threats remain Implemented or Ongoing, not Mitigated, pending manual review and
 the documented validation gaps.
+
+---
+
+## SR-026-03 — Phase 11 Content Security Policy Analysis
+
+- **Date:** 2026-07-20
+- **Baseline commit:** `786e543`
+- **Scope:** `backend/internal/csp/`, `backend/internal/rules/csp.go`,
+  `backend/internal/rules/csp_test.go`, and production rule registration
+- **Requirements and threats:** SR-002, SR-011, SR-013, SR-014, SR-016,
+  SR-019, SR-025–SR-028, TM-006–TM-009, TM-015–TM-016
+- **Review type:** Dedicated AI security review; separate human review remains
+  required before Verified or Mitigated status
+
+### Review focus
+
+- Deterministic bounded parsing of multiple enforced and report-only CSP fields
+- Browser-compatible first-directive-wins handling with duplicate diagnostics
+- Presence, missing-directive, risky-source, duplicate, and syntax rules
+- Fail-safe behavior for malformed and adversarial remote policy text
+- Finding and diagnostic caps and nonce/hash/query/secret evidence redaction
+- Defence-in-depth wording without claims that CSP findings prove XSS
+
+### Result
+
+Phase 11 adds 13 registered CSP rules: missing enforcement; report-only without
+enforcement; missing `default-src`, `object-src`, `base-uri`, or
+`frame-ancestors`; unsafe inline execution; unsafe dynamic evaluation;
+wildcards; plain HTTP sources; broad scheme sources; duplicate directives; and
+invalid or suspicious syntax.
+
+Each enforced and report-only header field is parsed as a separate policy.
+Duplicate directives retain the first occurrence as effective and produce a
+diagnostic for the ignored occurrence. Parser work is bounded to 16 headers per
+type, 8192 bytes per header, 32768 total bytes, 128 directives per policy, 256
+tokens per directive, 1024 bytes per token, and 128 diagnostics. Each CSP rule
+emits at most 64 findings.
+
+Nonce and hash source values, URL query strings and fragments, credentials, and
+secret-like evidence are removed or redacted before finding construction. Rule
+text describes CSP as defence in depth and does not state that a weak or absent
+policy proves XSS, script injection, or exploitability.
+
+The dedicated AI security review found no medium, high, or critical issues.
+This result does not replace required human review.
+
+### Verification evidence
+
+- `backend/internal/csp` parser tests for multiple header types, deterministic
+  diagnostics, first-duplicate-wins semantics, limits, and adversarial input
+- CSP production-rule tests for all 13 rule IDs, enforced/report-only behavior,
+  source matching, syntax diagnostics, bounds, cancellation, determinism, and
+  evidence redaction
+- `gofmt -l .`, `go mod verify`, `go vet ./...`, and
+  `WEBGUARD_TEST_DATABASE_URL` `go test -p 1 ./... -count=1`: passed
+- API and migrate builds: passed
+- Frontend format, lint, type-check, 9 tests, build, and `npm audit`: passed;
+  audit reported 0 vulnerabilities
+- `docker compose config` and Compose image builds: passed
+- Gitleaks: passed with no leaks
+- IDE lint diagnostics: none
+
+### Residual risks and boundaries
+
+- CSP is a browser defence-in-depth control. These passive configuration
+  findings neither execute browser behavior nor prove an exploitable XSS flaw.
+- Deployment context can make a source expression intentional; false positives
+  and false negatives remain possible and findings require human
+  interpretation.
+- Human review and hosted CI remain pending.
+- `govulncheck` was not rerun successfully for Phase 11 and remains blocked
+  from the baseline Windows sandbox attempt; it is not counted as a pass.
+- Phase 12 is next in the plan but is not assigned. The stop-at-phase-boundary
+  rule remains in force.
+
+### Status
+
+Phase 11 implementation and recorded local validation are complete. Relevant
+requirements remain Implemented or Ongoing, not Verified, and relevant threats
+remain Implemented or Ongoing, not Mitigated.
