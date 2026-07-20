@@ -5,17 +5,17 @@
 - **Date:** 2026-07-20
 - **Agent or model:** GPT-5.6 Sol
 - **Branch:** `master`
-- **Latest commit:** None; Phase 1 through Phase 3 changes remain uncommitted.
-- **Session objective:** Implement Phase 4 — IP Classification only.
+- **Latest commit:** `54ec3ed` — Phase 1 through Phase 4 baseline
+- **Session objective:** Implement Phase 5 — DNS Resolution and Destination Validation only.
 
 ## 2. Current Project Status
 
-- **Current development area:** Scanner destination validation foundation
-- **Current objective:** Deterministic IPv4/IPv6 parsing, normalisation, blocked-address classification, reason codes, tests, and security evidence
+- **Current development area:** Scanner DNS and destination validation foundation
+- **Current objective:** Timeout-bounded DNS resolution, all-address destination validation, typed safe errors, pinned-candidate data, tests, and security evidence
 - **Objective status:** Complete
-- **Last completed objective:** Phase 4 — IP Classification
-- **Next recommended objective:** Phase 5 — DNS Resolution and Destination Validation, only after explicit assignment in a new session
-- **Overall repository state:** Operational Phase 3 target workflow plus an isolated, tested Phase 4 IP classifier; no DNS or outbound networking exists
+- **Last completed objective:** Phase 5 — DNS Resolution and Destination Validation
+- **Next recommended objective:** Phase 6 — Safe Outbound HTTP Client, only after human review and explicit assignment in a new session
+- **Overall repository state:** Operational target workflow plus isolated, tested IP, DNS, and destination validation; no HTTP client, public scan API, or outbound connection exists
 
 ## 3. Repository State
 
@@ -33,10 +33,12 @@
 - Versioned target CRUD API with bounded JSON parsing, request IDs, and sanitised error envelopes.
 - PostgreSQL integration tests for migration rollback, persistence, CRUD operations, and database constraints.
 - Standard-library-only IPv4/IPv6 classifier with canonicalisation, stable blocked reason codes, mapped-address protection, fail-closed IPv6 policy, and boundary tests.
+- Injectable DNS resolver interface and system resolver with caller cancellation, a mandatory timeout capped at 30 seconds, typed safe failures, and deterministic deduplication.
+- Destination validator that handles literals, blocks localhost-style and ambiguous numeric names, validates every answer, rejects mixed or empty responses, and returns only canonical candidates with the hostname retained.
 
 ### Components not implemented
 
-- DNS resolution, destination integration, outbound HTTP, scanning, rules, authentication, and reports.
+- Outbound HTTP, validated dialing, redirects, scanning, rules, authentication, and reports.
 
 ### Application entry points
 
@@ -71,6 +73,11 @@
 - Added deterministic classification for private, unique-local, loopback, link-local, multicast, unspecified, reserved, documentation, benchmark, carrier-grade NAT, mapped IPv4, and known metadata destinations.
 - Added Phase 4 category, boundary, malformed-input, canonicalisation, mapped-bypass, and representative public-address tests.
 - Completed a separate adversarial review, corrected an IPv6 fail-open gap and missing current-range coverage, and updated SR-004 evidence.
+- Committed the reviewed Phase 1 through Phase 4 baseline as `54ec3ed` after explicit approval.
+- Added the resolver interface and timeout-bounded production implementation without adding dependencies.
+- Added typed DNS timeout, cancellation, lookup-failure, and empty-result errors that do not expose raw resolver details.
+- Added destination validation for literals and hostnames, all-answer IP classification, mixed-answer rejection, localhost blocking, candidate deduplication, and hostname preservation.
+- Added focused resolver and destination tests for public-only, private-only, mixed, empty, failed, malformed, mapped, cancellation, timeout, and safe-error behavior.
 
 ## 5. Architecture and Security Decisions
 
@@ -80,7 +87,7 @@
 - The backend runtime runs as an unprivileged user with a read-only filesystem, dropped capabilities, and `no-new-privileges`.
 - Compose ports bind to loopback only. The fallback database password is explicitly local-only.
 - PostgreSQL 18 data is mounted at `/var/lib/postgresql`, matching the current official image layout.
-- No outbound network client, DNS resolver, redirect handling, or scanner package exists.
+- No outbound HTTP client, dialer, redirect handling, public scan API, or scanner integration exists.
 - Migrations run in a separate one-shot process before API startup, allowing hosted deployments to separate DDL and runtime privileges.
 - Target persistence rejects unconfirmed authorisation and credential-bearing or malformed URLs before database access.
 - The target schema stores only Phase 2 registration fields, bounds untrusted text, and keeps owner optional.
@@ -91,6 +98,11 @@
 - IP parsing is strict and fail-closed: ambiguous legacy IPv4 forms, scoped IPv6, hostnames, and malformed literals are invalid rather than public.
 - IPv4-mapped IPv6 is unmapped before policy evaluation; blocked mapped forms receive a stable reason code.
 - Known metadata endpoints are classified before their broader local ranges. IPv6 outside the current IANA `2000::/3` global-unicast allocation is blocked by default.
+- DNS is performed only through the injected resolver boundary. The production resolver applies both caller cancellation and its own bounded timeout.
+- Any blocked or invalid DNS answer rejects the complete result, including mixed public and blocked responses.
+- Localhost-style and ambiguous digits-and-dots hostnames are rejected before DNS; direct IP literals are classified without DNS.
+- Validated destinations separate the canonical hostname from candidate IPs. Phase 6 must dial a returned candidate directly while retaining the hostname for TLS verification and HTTP Host handling.
+- DNS caching is intentionally not introduced. Each validation call represents one lookup snapshot; candidates remain immutable for that result.
 
 ## 6. Database and Migration State
 
@@ -153,10 +165,16 @@ dependency details are not returned.
 | Phase 4 adversarial review | Passed after correction | Initial IPv6 fail-open and range-coverage findings were corrected; follow-up found no critical, high, or medium issues |
 | Phase 4 static no-network review | Passed | Scanner validation package contains no resolver, dialer, or HTTP client |
 | Final Phase 4 backend suite | Passed | Formatting, module verification, vet, uncached PostgreSQL-backed tests, command builds, vulnerability scan, and IDE diagnostics |
+| Phase 5 resolver tests | Passed | Timeout bounds, cancellation, lookup failure, empty results, deduplication, and safe error text |
+| Phase 5 destination tests | Passed | Public, private, mixed, empty, failed, localhost, literal, malformed, mapped, and invalid-answer cases |
+| `TestRejectMixedDNSResults` | Passed | A blocked answer rejects the complete candidate set regardless of answer order |
+| Phase 5 static network review | Passed | Intended DNS resolver exists; no HTTP client, dialer, TLS transport, or API integration exists |
+| Phase 5 adversarial review SR-005-01 | Passed | No critical, high, or medium findings; suggested test hardening added |
+| Final Phase 5 backend suite | Passed | Formatting, vet, uncached tests, command builds, module verification, vulnerability scan, and IDE diagnostics |
 
 ### Checks not run
 
-- Hosted GitHub Actions: not run because no remote or commit exists.
+- Hosted GitHub Actions: not run because no remote exists.
 - Container vulnerability scan: not configured in baseline CI and not run locally.
 - End-to-end browser automation: not configured; the target workflow was exercised through the live frontend proxy.
 
@@ -188,18 +206,22 @@ dependency details are not returned.
 - `SR-015` and `SR-025` are marked Implemented, not Verified, because hosted CI and human review evidence do not exist yet.
 - `SR-018` and `SR-019` are marked Implemented, not Verified, because hosted CI and human review evidence do not exist yet.
 - `SR-001`, `SR-003`, and `SR-017` are marked Implemented, not Verified; SR-001 requires manual authorisation-control review and hosted CI has not run.
-- `SR-004` is marked Implemented, not Verified, because human review and Phase 5 destination-integration evidence do not exist yet.
+- `SR-004` now has destination-integration evidence but remains Implemented because human review is pending.
+- `SR-005` is In progress: DNS and candidate validation exist, but human review and the Phase 6 validated-IP dial path do not.
 - Gitleaks is not installed on the workstation PATH; the pinned 8.28.0 container completed the scan instead.
 
 ## 12. Blockers and Incomplete Work
 
-No Phase 4 blockers or partial implementation remain. The classifier is intentionally not integrated into DNS, target registration, or outbound network code.
+No Phase 5 blocker or partial deliverable remains. The module is intentionally
+not connected to target registration, an API, or outbound HTTP. TM-002 cannot be
+fully mitigated until Phase 6 proves that connection code dials a validated
+candidate without resolving the hostname again.
 
 ## 13. Recommended Next Actions
 
-1. Review the uncommitted Phase 1 through Phase 4 work and rerun the documented checks.
-2. Commit only if explicitly requested.
-3. Begin Phase 5 in a separately assigned session after reviewing SR-005, TM-001, TM-002, the Phase 4 classifier API, and DNS rebinding/time-of-check-time-of-use requirements.
+1. Complete human review of the Phase 5 resolver, destination validator, and SR-005/TM-001/TM-002 assumptions.
+2. Review and commit the uncommitted Phase 5 work only if explicitly requested.
+3. Begin Phase 6 only in a separately assigned session, with tests proving the transport dials a validated IP and performs no uncontrolled second DNS lookup.
 
 ## 14. Useful Commands
 
@@ -233,7 +255,8 @@ npm run build
 | Database | `backend/internal/database/postgres.go` | PostgreSQL pool creation |
 | Migrations | `backend/migrations/`, `backend/cmd/migrate/main.go` | Embedded schema versions and dedicated runner |
 | Target domain | `backend/internal/target/` | URL normalisation, target model, repository, and tests |
-| Scanner validation | `backend/internal/scanner/validation/` | Deterministic IP parsing, normalisation, blocked classification, and tests |
+| DNS resolver | `backend/internal/scanner/dns/` | Resolver interface, bounded production resolver, typed errors, and tests |
+| Scanner validation | `backend/internal/scanner/validation/` | IP policy, all-answer destination validation, candidate output, and tests |
 | Frontend workflow | `frontend/src/App.tsx`, `frontend/src/features/targets/` | Readiness and authorised target management |
 | Local environment | `docker-compose.yml` | Migration-gated local service stack |
 | CI | `.github/workflows/ci.yml` | Quality and security checks |
@@ -245,12 +268,13 @@ npm run build
 - [x] HANDOFF.md
 - [x] SECURITY.md
 - [x] Security traceability matrix
+- [x] SECURITY_REVIEW.md
 - [x] Environment-variable documentation
 - [x] AI_DEVELOPMENT_LOG.md
 - [ ] Project specification
-- [ ] Threat model
+- [x] Threat model
 - [x] Target API documentation
-- [x] Phase 4 IP-classification evidence
+- [x] Phase 5 DNS and destination-validation evidence
 
 ## 17. Final Checklist
 
@@ -260,4 +284,4 @@ npm run build
 - [x] Failing attempts and corrections documented
 - [x] Security-sensitive decisions documented
 - [x] No known secrets or sensitive target data added
-- [x] Next objective identified without starting it
+- [x] Phase 6 identified without starting it

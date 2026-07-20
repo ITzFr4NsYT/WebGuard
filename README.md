@@ -1,13 +1,15 @@
 # WebGuard Auditor
 
 WebGuard Auditor is a defensive web security configuration auditing platform for
-authorised targets. The repository currently contains the completed Phase 3
-registration workflow: a Go API, React frontend, PostgreSQL, versioned
-migrations, syntax-only URL normalisation, and target management.
+authorised targets. The repository currently contains the target registration
+workflow and the isolated destination-validation foundation: a Go API, React
+frontend, PostgreSQL, versioned migrations, syntax-only URL normalisation,
+target management, IP classification, and timeout-bounded DNS validation.
 
-No DNS resolution, outbound HTTP requests, scanning, security rules,
-authentication, or reporting functionality exists yet. Registering a target
-does not connect to it.
+The DNS and destination modules are not connected to the API. No outbound HTTP
+requests, public scanning, security rules, authentication, or reporting
+functionality exists yet. Registering a target does not resolve or connect to
+it.
 
 ## Prerequisites
 
@@ -46,6 +48,18 @@ requires an explicit authorisation acknowledgement. The backend is authoritative
 for validation and accepts only bounded HTTP or HTTPS URLs without embedded
 credentials or control characters. It removes fragments and canonicalises host
 names without resolving DNS.
+
+## Destination validation foundation
+
+`backend/internal/scanner/dns` provides an injectable resolver and a production
+system resolver with a required timeout. `backend/internal/scanner/validation`
+validates every returned address, rejects empty, blocked, and mixed DNS answer
+sets, and returns only canonical connection candidates. It retains the
+canonical hostname so a later HTTP transport can use it for TLS verification
+and HTTP host handling while dialing a validated IP directly.
+
+This module performs DNS only when called directly by future scanner code. It
+does not make HTTP requests and is not exposed through the target API.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
@@ -149,4 +163,5 @@ explicitly local-only and must not be used for shared or hosted deployments.
 - [`SECURITY_TRACEABILITY_MATRIX.md`](Development%20Documents/SECURITY_TRACEABILITY_MATRIX.md)
 - [`THREAT_MODEL.md`](Development%20Documents/THREAT_MODEL.md)
 - [`SECURITY.md`](Development%20Documents/SECURITY.md)
+- [`SECURITY_REVIEW.md`](Development%20Documents/SECURITY_REVIEW.md)
 - [`HANDOFF.md`](Development%20Documents/HANDOFF.md)

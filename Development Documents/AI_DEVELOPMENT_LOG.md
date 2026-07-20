@@ -263,3 +263,82 @@ Destination integration and DNS behavior remain Phase 5 work.
   `go test ./...`, command builds, and `govulncheck`: passed.
 - IDE diagnostics reported no errors in the new package.
 - Static package search found no resolver, dialer, or HTTP client use.
+
+---
+
+## Phase 5 — DNS Resolution and Destination Validation
+
+### Task
+
+Implement timeout-bounded DNS resolution and destination validation that
+returns only validated connection candidates, without adding an HTTP client,
+scan API, persistence, or frontend behavior.
+
+### AI contribution
+
+Added an injectable resolver interface, a system resolver with a mandatory
+bounded timeout, typed and sanitised DNS failures, and deterministic address
+deduplication. Added destination validation that handles public and blocked IP
+literals, rejects localhost-style and ambiguous numeric hostnames, validates
+every DNS answer through the Phase 4 classifier, rejects mixed answer sets, and
+retains the canonical hostname separately from validated IP candidates.
+
+### Human verification
+
+Human review is pending. SR-005 is recorded as In progress because Phase 6 must
+prove that the outbound transport dials a validated candidate without a second
+DNS lookup. No HTTP connection exists in this phase.
+
+### Security decisions
+
+- Resolver calls use caller cancellation plus an independent timeout capped at
+  30 seconds.
+- DNS and destination error messages omit queried hostnames, returned
+  addresses, and raw resolver details.
+- A single blocked, invalid, or special-purpose answer rejects the complete DNS
+  response; no partial candidate set is returned.
+- Localhost-style names and ambiguous digits-and-dots hostnames are rejected
+  before DNS.
+- Public IPv4-mapped IPv6 answers are canonicalised and deduplicated as IPv4;
+  blocked mapped forms remain rejected by the IP classifier.
+- The returned hostname is for future TLS verification and HTTP Host handling.
+  Future connection code must dial a returned candidate directly.
+
+### Problems identified
+
+- The first malformed-host test showed that scoped IPv6 text was parsed as an
+  address and initially reported as a blocked destination rather than an
+  invalid hostname.
+- The existing documentation still described the repository as Phase 3 with no
+  DNS module.
+
+### Corrections
+
+- Mapped an invalid literal classification to the typed invalid-hostname error
+  and retained the regression case.
+- Updated the README, security status, threat status, traceability evidence,
+  and session handoff for the Phase 5 boundary.
+- After the separate adversarial review, added destination-level typed DNS error
+  passthrough, blocked mapped-answer, and IPv6 loopback literal tests.
+
+### Tests and evidence
+
+- `TestNewNetResolverRejectsUnsafeTimeouts`
+- `TestNetResolverAppliesTimeout`
+- `TestNetResolverPreservesCancellation`
+- `TestNetResolverReturnsTypedSafeFailures`
+- `TestNetResolverRejectsEmptyResults`
+- `TestNetResolverDeduplicatesResultsInResolverOrder`
+- `TestDestinationValidatorReturnsPublicCandidatesAndHostname`
+- `TestDestinationValidatorRejectsPrivateOnlyResponse`
+- `TestRejectMixedDNSResults`
+- Destination tests for empty and failed DNS, localhost-style names, literals,
+  malformed hosts, invalid resolver addresses, and mapped-address deduplication
+- `gofmt -w .`, `go vet ./...`, uncached `go test ./...`, both command builds,
+  `go mod verify`, and `govulncheck`: passed
+- Static scanner review found the intended resolver and no HTTP client, dialer,
+  TLS transport, or public scan integration
+- Separate review SR-005-01 found no critical, high, or medium issues; residual
+  Phase 6 pinning and human-review requirements are recorded in
+  `SECURITY_REVIEW.md`
+- IDE diagnostics reported no errors in the changed scanner packages

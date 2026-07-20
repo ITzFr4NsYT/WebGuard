@@ -3,7 +3,9 @@
 ## Supported status
 
 WebGuard Auditor is an early local-development prototype. It is not approved for
-public or shared deployment and currently has no scanner functionality.
+public or shared deployment. It contains isolated IP, DNS, and destination
+validation modules, but no outbound HTTP client or public scanning
+functionality.
 
 ## Reporting a security issue
 
@@ -24,6 +26,7 @@ repository owner and include:
 - Add regression tests for confirmed security defects where practical.
 - Require human review before releasing security-sensitive networking code.
 
-The full requirements and threat model are linked from
+The full requirements, threat model, and review record are linked from
 [`SECURITY_REQUIREMENTS.md`](SECURITY_REQUIREMENTS.md) and
-[`THREAT_MODEL.md`](THREAT_MODEL.md).
+[`THREAT_MODEL.md`](THREAT_MODEL.md), and
+[`SECURITY_REVIEW.md`](SECURITY_REVIEW.md).

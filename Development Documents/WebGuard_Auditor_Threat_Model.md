@@ -196,7 +196,9 @@ An attacker may access:
 
 **Status**
 
-Planned
+In progress. URL policy, IP classification, timeout-bounded DNS resolution, and
+all-address destination validation exist with tests. No outbound connection is
+implemented, so blocked-destination integration and manual review remain.
 
 ### TM-002 — DNS rebinding or time-of-check/time-of-use bypass
 
@@ -230,7 +232,10 @@ An attacker may bypass SSRF controls and reach internal services.
 
 **Status**
 
-Planned
+In progress. Destination validation returns the preserved hostname separately
+from a set of validated IP candidates and documents that future connection code
+must dial those candidates directly. Phase 6 must implement and test that
+connection behavior before this threat can be treated as mitigated.
 
 ### TM-003 — Redirect-based SSRF
 
