@@ -1,0 +1,152 @@
+# WebGuard Auditor
+
+WebGuard Auditor is a defensive web security configuration auditing platform for
+authorised targets. The repository currently contains the completed Phase 3
+registration workflow: a Go API, React frontend, PostgreSQL, versioned
+migrations, syntax-only URL normalisation, and target management.
+
+No DNS resolution, outbound HTTP requests, scanning, security rules,
+authentication, or reporting functionality exists yet. Registering a target
+does not connect to it.
+
+## Prerequisites
+
+- Docker Engine with Docker Compose
+- Go 1.26.5 or later for backend development
+- Node.js 24 and npm 11 for frontend development
+
+## Start locally
+
+The Compose defaults are for local development only. To choose your own local
+database password, copy `.env.example` to `.env` and replace the placeholder
+before starting:
+
+```powershell
+docker compose up --build --detach
+docker compose ps
+```
+
+Compose runs the versioned migrations as a hardened one-shot service before the
+API starts. The `migrate` service should exit with status 0 while the remaining
+services become healthy.
+
+Open:
+
+- Frontend: http://127.0.0.1:5173
+- API liveness: http://127.0.0.1:8080/health/live
+- API readiness: http://127.0.0.1:8080/health/ready
+
+Liveness reports whether the API process is running. Readiness returns HTTP 200
+only when PostgreSQL is reachable; database errors are not returned to clients.
+
+## Target registration API
+
+The frontend provides target registration, listing, and deletion. Registration
+requires an explicit authorisation acknowledgement. The backend is authoritative
+for validation and accepts only bounded HTTP or HTTPS URLs without embedded
+credentials or control characters. It removes fragments and canonicalises host
+names without resolving DNS.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `POST` | `/api/v1/targets` | Validate and register an authorised target |
+| `GET` | `/api/v1/targets` | List registered targets, newest first |
+| `GET` | `/api/v1/targets/{targetId}` | Retrieve a target by public UUID |
+| `DELETE` | `/api/v1/targets/{targetId}` | Delete a target |
+
+Example registration:
+
+```powershell
+$body = @{
+  displayName = "Example"
+  url = "https://example.com"
+  environment = "production"
+  authorisationConfirmed = $true
+} | ConvertTo-Json
+
+Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8080/api/v1/targets" -ContentType "application/json" -Body $body
+```
+
+Errors use a stable envelope containing `error.code`, `error.message`, and
+`error.requestId`. Internal database and stack details are not returned.
+
+Stop the services while preserving local database data:
+
+```powershell
+docker compose down
+```
+
+Remove local database data only when a full reset is intended:
+
+```powershell
+docker compose down --volumes
+```
+
+## Backend checks
+
+```powershell
+cd backend
+gofmt -w .
+go vet ./...
+go test ./...
+go build -o bin/webguard-api ./cmd/api
+go build -o bin/webguard-migrate ./cmd/migrate
+go mod verify
+go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+```
+
+Run the PostgreSQL-backed migration and repository tests against a disposable
+or local development database:
+
+```powershell
+$env:WEBGUARD_TEST_DATABASE_URL = "postgres://webguard:webguard-local-only@localhost:5432/webguard?sslmode=disable"
+go test ./internal/target -run TestPhase2Database -v
+```
+
+The dedicated migration command applies all pending migrations with `up` and
+rolls back exactly one version with `down`:
+
+```powershell
+go run ./cmd/migrate up
+go run ./cmd/migrate down
+```
+
+Do not run the integration tests or rollback command against a shared or
+production database.
+
+## Frontend checks
+
+```powershell
+cd frontend
+npm ci
+npm run format:check
+npm run lint
+npm run typecheck
+npm test
+npm run build
+npm audit --audit-level=high
+```
+
+## Configuration
+
+| Variable | Purpose | Default |
+| --- | --- | --- |
+| `WEBGUARD_HTTP_ADDRESS` | API listen address | `:8080` |
+| `WEBGUARD_DATABASE_URL` | PostgreSQL connection URL | Local development URL |
+| `WEBGUARD_DATABASE_PING_TIMEOUT` | Readiness database timeout | `2s` |
+| `WEBGUARD_SHUTDOWN_TIMEOUT` | Graceful API shutdown timeout | `10s` |
+| `WEBGUARD_TEST_DATABASE_URL` | Explicit database used by integration tests | None |
+| `VITE_API_PROXY_TARGET` | Vite development proxy destination | `http://localhost:8080` |
+
+Do not commit `.env` files or real credentials. The Compose fallback password is
+explicitly local-only and must not be used for shared or hosted deployments.
+
+## Project governance
+
+- [`PROJECT_SPEC.md`](Development%20Documents/PROJECT_SPEC.md)
+- [`DEVELOPMENT_PLAN.md`](Development%20Documents/DEVELOPMENT_PLAN.md)
+- [`SECURITY_REQUIREMENTS.md`](Development%20Documents/SECURITY_REQUIREMENTS.md)
+- [`SECURITY_TRACEABILITY_MATRIX.md`](Development%20Documents/SECURITY_TRACEABILITY_MATRIX.md)
+- [`THREAT_MODEL.md`](Development%20Documents/THREAT_MODEL.md)
+- [`SECURITY.md`](Development%20Documents/SECURITY.md)
+- [`HANDOFF.md`](Development%20Documents/HANDOFF.md)
