@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   APIError,
+  compareScans,
   getScan,
   getScanScore,
   listScanCertificates,
@@ -10,6 +11,7 @@ import {
   listScanTransactions,
   startScan,
 } from '../../api/client'
+import type { ScanComparisonResponse } from '../../types/compare'
 import type {
   CertificateObservation,
   CookieObservation,
@@ -19,6 +21,7 @@ import type {
   ScanScore,
 } from '../../types/scan'
 import type { Target } from '../../types/target'
+import { ScanComparison } from './ScanComparison'
 import { ScanResults } from './ScanResults'
 
 interface ScanPanelProps {
@@ -34,8 +37,18 @@ export function ScanPanel({ targets }: ScanPanelProps) {
   const [score, setScore] = useState<ScanScore | null>(null)
   const [cookies, setCookies] = useState<CookieObservation[]>([])
   const [certificates, setCertificates] = useState<CertificateObservation[]>([])
+  const [historyScores, setHistoryScores] = useState<
+    Record<string, number | null>
+  >({})
+  const [baseScanId, setBaseScanId] = useState('')
+  const [currentScanId, setCurrentScanId] = useState('')
+  const [comparison, setComparison] = useState<ScanComparisonResponse | null>(
+    null,
+  )
   const [loadingScans, setLoadingScans] = useState(false)
+  const [loadedTargetId, setLoadedTargetId] = useState('')
   const [loadingResults, setLoadingResults] = useState(false)
+  const [loadingComparison, setLoadingComparison] = useState(false)
   const [starting, setStarting] = useState(false)
   const [error, setError] = useState('')
   const [transactionsError, setTransactionsError] = useState('')
@@ -43,11 +56,15 @@ export function ScanPanel({ targets }: ScanPanelProps) {
   const [scoreError, setScoreError] = useState('')
   const [cookiesError, setCookiesError] = useState('')
   const [certificatesError, setCertificatesError] = useState('')
+  const [comparisonError, setComparisonError] = useState('')
+  const comparisonController = useRef<AbortController | null>(null)
   const targetId = targets.some(
     (target) => target.publicId === selectedTargetId,
   )
     ? selectedTargetId
     : (targets[0]?.publicId ?? '')
+  const scansLoading =
+    loadingScans || (Boolean(targetId) && loadedTargetId !== targetId)
 
   useEffect(() => {
     if (!targetId) {
@@ -56,7 +73,25 @@ export function ScanPanel({ targets }: ScanPanelProps) {
 
     const controller = new AbortController()
     void listScans(targetId, controller.signal)
-      .then(setScans)
+      .then(async (loadedScans) => {
+        setScans(loadedScans)
+        const scores = await Promise.all(
+          loadedScans.map(async (scan) => {
+            try {
+              const scanScore = await getScanScore(
+                scan.publicId,
+                controller.signal,
+              )
+              return [scan.publicId, scanScore?.overallScore ?? null] as const
+            } catch {
+              return [scan.publicId, null] as const
+            }
+          }),
+        )
+        if (!controller.signal.aborted) {
+          setHistoryScores(Object.fromEntries(scores))
+        }
+      })
       .catch((requestError: unknown) => {
         if (!controller.signal.aborted) {
           setError(errorMessage(requestError, 'Scans could not be loaded'))
@@ -65,12 +100,14 @@ export function ScanPanel({ targets }: ScanPanelProps) {
       .finally(() => {
         if (!controller.signal.aborted) {
           setLoadingScans(false)
+          setLoadedTargetId(targetId)
         }
       })
     return () => controller.abort()
   }, [targetId])
 
   function handleTargetChange(nextTargetId: string) {
+    comparisonController.current?.abort()
     setSelectedTargetId(nextTargetId)
     setSelectedScan(null)
     setTransactions([])
@@ -78,6 +115,11 @@ export function ScanPanel({ targets }: ScanPanelProps) {
     setScore(null)
     setCookies([])
     setCertificates([])
+    setHistoryScores({})
+    setLoadedTargetId('')
+    setBaseScanId('')
+    setCurrentScanId('')
+    setComparison(null)
     setScans([])
     setError('')
     setTransactionsError('')
@@ -85,10 +127,13 @@ export function ScanPanel({ targets }: ScanPanelProps) {
     setScoreError('')
     setCookiesError('')
     setCertificatesError('')
+    setComparisonError('')
     setLoadingScans(true)
   }
 
   async function loadResults(scanId: string) {
+    setComparison(null)
+    setComparisonError('')
     setLoadingResults(true)
     setError('')
     setTransactionsError('')
@@ -188,6 +233,33 @@ export function ScanPanel({ targets }: ScanPanelProps) {
     }
   }
 
+  async function handleCompare() {
+    if (!baseScanId || !currentScanId || baseScanId === currentScanId) {
+      return
+    }
+    comparisonController.current?.abort()
+    const controller = new AbortController()
+    comparisonController.current = controller
+    setLoadingComparison(true)
+    setComparisonError('')
+    setComparison(null)
+    try {
+      setComparison(
+        await compareScans(baseScanId, currentScanId, controller.signal),
+      )
+    } catch (requestError) {
+      if (!controller.signal.aborted) {
+        setComparisonError(
+          errorMessage(requestError, 'The scans could not be compared'),
+        )
+      }
+    } finally {
+      if (!controller.signal.aborted) {
+        setLoadingComparison(false)
+      }
+    }
+  }
+
   return (
     <section className="scan-panel" aria-labelledby="scans-title">
       <div className="section-heading">
@@ -231,10 +303,69 @@ export function ScanPanel({ targets }: ScanPanelProps) {
         </div>
       ) : null}
 
+      <div
+        className="comparison-controls"
+        aria-labelledby="compare-scans-title"
+      >
+        <h3 id="compare-scans-title">Compare scan history</h3>
+        <p className="result-note">
+          Choose two distinct scans recorded for the selected target.
+        </p>
+        <div>
+          <label>
+            Base scan
+            <select
+              value={baseScanId}
+              onChange={(event) => setBaseScanId(event.target.value)}
+              disabled={scansLoading || scans.length === 0}
+            >
+              <option value="">Select a base scan</option>
+              {scans.map((scan) => (
+                <option key={scan.publicId} value={scan.publicId}>
+                  {scanOptionLabel(scan, historyScores[scan.publicId])}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Current scan
+            <select
+              value={currentScanId}
+              onChange={(event) => setCurrentScanId(event.target.value)}
+              disabled={scansLoading || scans.length === 0}
+            >
+              <option value="">Select a current scan</option>
+              {scans.map((scan) => (
+                <option key={scan.publicId} value={scan.publicId}>
+                  {scanOptionLabel(scan, historyScores[scan.publicId])}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button
+            type="button"
+            onClick={() => void handleCompare()}
+            disabled={
+              loadingComparison ||
+              !baseScanId ||
+              !currentScanId ||
+              baseScanId === currentScanId
+            }
+          >
+            {loadingComparison ? 'Comparing…' : 'Compare scans'}
+          </button>
+        </div>
+        {comparisonError ? (
+          <div className="form-error" role="alert">
+            {comparisonError}
+          </div>
+        ) : null}
+      </div>
+
       <div className="scan-workspace">
         <div className="scan-history">
           <h3>Scan history</h3>
-          {loadingScans ? (
+          {scansLoading ? (
             <p className="empty-state">Loading scans…</p>
           ) : scans.length === 0 ? (
             <p className="empty-state">No scans have been recorded.</p>
@@ -249,6 +380,16 @@ export function ScanPanel({ targets }: ScanPanelProps) {
                   >
                     <span>{scan.status}</span>
                     <span>{scan.initialUrl}</span>
+                    <span>
+                      {formatTimestamp(scan.completedAt ?? scan.createdAt)}
+                    </span>
+                    <span>
+                      {historyScores[scan.publicId] === undefined
+                        ? 'Score loading…'
+                        : historyScores[scan.publicId] === null
+                          ? 'Score unavailable'
+                          : `Score ${historyScores[scan.publicId]}`}
+                    </span>
                   </button>
                 </li>
               ))}
@@ -256,7 +397,9 @@ export function ScanPanel({ targets }: ScanPanelProps) {
           )}
         </div>
 
-        {selectedScan ? (
+        {comparison ? (
+          <ScanComparison comparison={comparison} />
+        ) : selectedScan ? (
           <ScanResults
             scan={selectedScan}
             transactions={transactions}
@@ -287,4 +430,24 @@ export function ScanPanel({ targets }: ScanPanelProps) {
 
 function errorMessage(error: unknown, fallback: string): string {
   return error instanceof APIError ? error.message : fallback
+}
+
+function scanOptionLabel(scan: Scan, score: number | null | undefined): string {
+  const scoreLabel =
+    score === undefined
+      ? 'score loading'
+      : score === null
+        ? 'score unavailable'
+        : `score ${score}`
+  return `${formatTimestamp(scan.completedAt ?? scan.createdAt)} · ${scan.status} · ${scoreLabel}`
+}
+
+function formatTimestamp(timestamp: string): string {
+  const parsed = new Date(timestamp)
+  return Number.isNaN(parsed.getTime())
+    ? timestamp
+    : parsed.toLocaleString(undefined, {
+        dateStyle: 'medium',
+        timeStyle: 'short',
+      })
 }

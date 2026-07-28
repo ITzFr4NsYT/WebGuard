@@ -16,6 +16,8 @@ rules. Phase 14 adds bounded TLS leaf-certificate observations and seven rules,
 bringing the registry to 47 rules. Phase 15 adds a deterministic versioned
 100-point posture model, immutable score snapshots, bounded value-free cookie
 snapshots, score/cookie/certificate APIs, and the focused results interface.
+Phase 16 adds read-only same-target scan history comparison over persisted
+findings, scores, headers, cookie attributes, redirects, and certificates.
 
 Production evaluates HTTPS enforcement/downgrade, HSTS
 presence/syntax/max-age, X-Content-Type-Options, Referrer-Policy,
@@ -32,7 +34,9 @@ inconsistent preflight behavior. Multiple enforced and report-only headers are p
 separate policies; the first duplicate directive wins and a diagnostic is
 retained. Findings, transparent root-deduplicated score deductions, redirect
 data, value-free cookie attributes, and bounded TLS observations are
-retrievable and rendered as text by the frontend.
+retrievable and rendered as text by the frontend. Timestamped scan history and
+comparison results also render historical target-controlled values as inert
+text.
 Authentication, tenant isolation, rate limiting, and reporting are not
 implemented, so the scanner must remain bound to a trusted local-development
 environment. SR-022 report generation is not implemented.
@@ -141,6 +145,35 @@ Mitigated, and the application remains loopback-only. SR-026-08 records the
 AI-assisted review without representing it as human review. Under the user's
 explicit same-session override, Phase 16 is assigned next after a separate
 verified Phase 15 commit.
+
+Phase 16 starts from Phase 15 commit `22b04aa`. The read-only comparison service
+accepts only valid, distinct, completed scans for the same target through
+`GET /api/v1/scans/compare?base={scanId}&current={scanId}`. It uses persisted
+snapshots only and never rescans, mutates history, or silently recomputes old
+scores. Finding matching uses stable rule-family identity, affected URL, and
+rule-specific identity fields; rule-version changes are shown as changed, and
+conservative fallback resists unrelated multi-instance matches.
+
+Old score and cookie snapshots are explicitly unavailable. Cookie availability
+is deliberately inferred from score-snapshot presence because migration 6
+introduced both atomically; this lets a snapshot-era scan with zero cookies be
+available as an empty comparison. Response-header comparison defensively
+redacts `Set-Cookie`, and cookie comparison contains attributes only.
+
+Phase 16 local verification passed clean formatting, module verification, vet,
+uncached full Go tests, API/migrate builds, migrations through 6, PostgreSQL
+target/scan and real comparison integration, frontend
+format/lint/typecheck/Vitest 20/20/build/audit, `govulncheck`, Compose
+configuration and all image builds, Docker Gitleaks 8.28.0
+`--no-git --redact`, and IDE diagnostics. The comparison integration proves no
+mutation and cross-target rejection. A dedicated AI security review found no
+medium, high, or critical defect.
+
+Phase 16 and Milestone 7 are complete at the local implementation boundary.
+Hosted CI and human security review remain incomplete; controls remain
+Implemented rather than Verified, TM-007 remains Partially Mitigated, and the
+application remains loopback-only. Phase 17 — Export and Reporting is next in
+the plan but is not assigned. No Phase 16 commit is claimed here.
 
 The full requirements, threat model, and review record are linked from
 [`SECURITY_REQUIREMENTS.md`](SECURITY_REQUIREMENTS.md) and

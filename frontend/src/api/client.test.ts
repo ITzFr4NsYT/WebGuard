@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { getScanScore, listScanCertificates, listScanCookies } from './client'
+import {
+  compareScans,
+  getScanScore,
+  listScanCertificates,
+  listScanCookies,
+} from './client'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -101,5 +106,39 @@ describe('scan summary API client', () => {
     )
 
     await expect(getScanScore('historical')).resolves.toBeNull()
+  })
+
+  it('requests a comparison with encoded identifiers and an abort signal', async () => {
+    const payload = {
+      targetPublicId: 'target',
+      baseScanId: 'base scan',
+      currentScanId: 'current&scan',
+      availability: {
+        score: false,
+        cookies: false,
+        headers: true,
+        redirects: true,
+        certificates: true,
+      },
+      score: null,
+      findings: { new: [], resolved: [], changed: [], unchanged: [] },
+      headers: [],
+      cookies: null,
+      redirects: [],
+      certificates: [],
+    }
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(new Response(JSON.stringify(payload), { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+    const controller = new AbortController()
+
+    await expect(
+      compareScans('base scan', 'current&scan', controller.signal),
+    ).resolves.toEqual(payload)
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/v1/scans/compare?base=base+scan&current=current%26scan',
+      expect.objectContaining({ signal: controller.signal }),
+    )
   })
 })

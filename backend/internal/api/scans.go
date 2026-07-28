@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/certificate"
+	"github.com/webguard-auditor/webguard-auditor/backend/internal/compare"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/findings"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/scan"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/scoring"
@@ -30,9 +31,10 @@ type scanRunner interface {
 }
 
 type ScanHandler struct {
-	store  scanStore
-	runner scanRunner
-	logger *slog.Logger
+	store      scanStore
+	runner     scanRunner
+	comparison *compare.Service
+	logger     *slog.Logger
 }
 
 type scanResponse struct {
@@ -163,7 +165,9 @@ func NewScanHandler(store scanStore, runner scanRunner, logger *slog.Logger) *Sc
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &ScanHandler{store: store, runner: runner, logger: logger}
+	return &ScanHandler{
+		store: store, runner: runner, comparison: compare.NewService(store), logger: logger,
+	}
 }
 
 func (handler *ScanHandler) Create(w http.ResponseWriter, request *http.Request) {
@@ -378,6 +382,49 @@ func (handler *ScanHandler) Certificates(w http.ResponseWriter, request *http.Re
 	writeJSON(w, http.StatusOK, certificateListResponse{Certificates: response})
 }
 
+func (handler *ScanHandler) Compare(w http.ResponseWriter, request *http.Request) {
+	baseID, ok := parseUUIDQuery(
+		w, request, "base", "INVALID_BASE_SCAN_ID", "Base scan identifier is invalid",
+	)
+	if !ok {
+		return
+	}
+	currentID, ok := parseUUIDQuery(
+		w, request, "current", "INVALID_CURRENT_SCAN_ID", "Current scan identifier is invalid",
+	)
+	if !ok {
+		return
+	}
+	result, err := handler.comparison.Compare(request.Context(), baseID, currentID)
+	if err != nil {
+		handler.writeComparisonError(w, request, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+func (handler *ScanHandler) writeComparisonError(w http.ResponseWriter, request *http.Request, err error) {
+	switch {
+	case errors.Is(err, compare.ErrInvalid):
+		writeError(w, request, http.StatusBadRequest, "INVALID_COMPARISON", "Comparison request is invalid")
+	case errors.Is(err, compare.ErrSameScan):
+		writeError(w, request, http.StatusBadRequest, "COMPARISON_SAME_SCAN", "Base and current scans must differ")
+	case errors.Is(err, compare.ErrTargetMismatch):
+		writeError(w, request, http.StatusBadRequest, "COMPARISON_TARGET_MISMATCH", "Scans must belong to the same target")
+	case errors.Is(err, compare.ErrIncomplete):
+		writeError(w, request, http.StatusBadRequest, "COMPARISON_SCAN_INCOMPLETE", "Both scans must be completed")
+	case errors.Is(err, compare.ErrNotFound):
+		writeError(w, request, http.StatusNotFound, "SCAN_NOT_FOUND", "A comparison scan was not found")
+	default:
+		handler.logger.Error(
+			"scan comparison failed",
+			"request_id", requestIDFromContext(request.Context()),
+			"error_type", "internal",
+		)
+		writeError(w, request, http.StatusInternalServerError, "INTERNAL_ERROR", "The request could not be completed")
+	}
+}
+
 func (handler *ScanHandler) writeScanError(w http.ResponseWriter, request *http.Request, err error) {
 	switch {
 	case errors.Is(err, scan.ErrInvalid):
@@ -408,6 +455,19 @@ func parseUUIDPath(
 	name, code, message string,
 ) (uuid.UUID, bool) {
 	value, err := uuid.Parse(request.PathValue(name))
+	if err != nil || value == uuid.Nil {
+		writeError(w, request, http.StatusBadRequest, code, message)
+		return uuid.Nil, false
+	}
+	return value, true
+}
+
+func parseUUIDQuery(
+	w http.ResponseWriter,
+	request *http.Request,
+	name, code, message string,
+) (uuid.UUID, bool) {
+	value, err := uuid.Parse(request.URL.Query().Get(name))
 	if err != nil || value == uuid.Nil {
 		writeError(w, request, http.StatusBadRequest, code, message)
 		return uuid.Nil, false

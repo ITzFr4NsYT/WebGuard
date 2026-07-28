@@ -8,7 +8,9 @@ HTTP connections, fully revalidated manual redirects, persisted scan
 transactions, and a deterministic versioned rules engine with constrained,
 immutable finding persistence. Phases 11–14 add bounded CSP, value-free cookie,
 controlled CORS, and TLS certificate analysis. Phase 15 adds versioned,
-persisted posture scores and a focused analyst results interface. The
+persisted posture scores and a focused analyst results interface. Phase 16 adds
+timestamped same-target scan history and deterministic persisted-result
+comparison. The
 production registry contains 47 rules: ten header/transport, 13 CSP, ten
 cookie, seven contextual CORS, and seven TLS rules.
 
@@ -39,9 +41,10 @@ cryptography without weakening TLS verification or issuing extra requests.
 The results interface displays the overall and six category scores, transparent
 root-deduplicated deductions, filterable finding details, redirect history,
 value-free cookie attributes, bounded TLS observations, and explicit tool
-limitations. Authentication, comparison, exports, and reporting remain later
-work, so this local-development prototype is not approved for public
-deployment.
+limitations. Scan history includes timestamps and available scores, and two
+distinct completed scans for the selected target can be compared without
+altering history. Authentication, exports, and reporting remain later work, so
+this local-development prototype is not approved for public deployment.
 
 ## Prerequisites
 
@@ -162,9 +165,10 @@ scan data and remain subject to human interpretation. At every response hop,
 the cookie parser extracts only bounded security metadata into value-free
 in-memory observations (at most 64 observations, 8192 bytes per header, 256
 characters per name, and 1024 per retained attribute). Raw `Set-Cookie` values
-are redacted before transaction persistence; cookie observations are not
-persisted, and only validated, value-free findings use the existing findings
-persistence and API path.
+are redacted before transaction persistence. Phase 12 originally used the
+observations only for validated value-free findings; Phase 15 additionally
+persists bounded value-free observation snapshots for summaries and
+comparison.
 
 Phase 13 CORS probes reuse the pinned, timeout- and size-bounded HTTP client but
 are not redirect transactions. They run only after a successful baseline scan,
@@ -186,6 +190,30 @@ below 2048 bits. Phase 15 exposes the persisted observations through a
 versioned API and dedicated inert frontend summary without expanding the
 Phase 14 collection scope.
 
+## Scan history and comparison
+
+`backend/internal/compare` is a read-only service over persisted scan records.
+`GET /api/v1/scans/compare?base={scanId}&current={scanId}` accepts two distinct
+completed scans belonging to the same target. It compares only stored score,
+finding, response-header, value-free cookie, redirect, and certificate
+snapshots; it does not rescan, recompute historical scores, or mutate either
+scan.
+
+Findings are classified deterministically as new, resolved, changed, or
+unchanged. Matching uses stable rule-family identity, affected URL, and bounded
+rule-specific identity evidence. Rule-version, severity, confidence, evidence,
+and guidance differences remain visible as changes, while conservative
+fallbacks avoid silently matching unrelated multi-instance findings.
+Pre-Phase 15 scores and cookie snapshots are explicitly unavailable. Cookie
+availability is deliberately inferred from score-snapshot presence: migration
+6 introduced both atomically, so a snapshot-era scan with zero cookies remains
+available as an empty comparison.
+
+The frontend exposes timestamped same-target history, distinct-scan selectors,
+score movement, all four finding classifications, and persisted header, cookie,
+redirect, and certificate differences. Historical target-controlled strings
+are rendered as inert React text.
+
 | Method | Path | Purpose |
 | --- | --- | --- |
 | `POST` | `/api/v1/targets` | Validate and register an authorised target |
@@ -200,6 +228,7 @@ Phase 14 collection scope.
 | `GET` | `/api/v1/scans/{scanId}/score` | Retrieve the immutable score snapshot or explicit historical unavailability |
 | `GET` | `/api/v1/scans/{scanId}/cookies` | Retrieve bounded value-free cookie observations |
 | `GET` | `/api/v1/scans/{scanId}/certificates` | Retrieve bounded TLS certificate observations |
+| `GET` | `/api/v1/scans/compare?base={scanId}&current={scanId}` | Compare two distinct completed scans for the same target |
 
 Example registration:
 
@@ -309,25 +338,20 @@ explicitly local-only and must not be used for shared or hosted deployments.
 - [`SECURITY_REVIEW.md`](Development%20Documents/SECURITY_REVIEW.md)
 - [`HANDOFF.md`](Development%20Documents/HANDOFF.md)
 
-## Phase 15 completion and verification
+## Phase 16 completion and verification
 
-Phase 15 — Scoring and Results Interface is complete at the local
-implementation boundary, based on commit `f5019ed`. In the current session,
-migrations through version 6 and the sequential PostgreSQL repository
-integration suites passed; this also supplies later migration 5/PostgreSQL
-evidence that was unavailable in the historic Phase 14 implementation session.
-The Phase 12–14 baseline, including migration 5, was committed as `f5019ed`.
-Docker images were successfully built for that baseline before Phase 15 began.
-That is not evidence of a Phase 15 image build.
+Phase 16 — Scan History and Comparison and Milestone 7 are complete at the
+local implementation boundary from Phase 15 commit `22b04aa`. Local evidence
+passed: clean Go formatting, module verification, vet, uncached full Go tests,
+API/migrate builds, migrations through 6, PostgreSQL target/scan integration,
+the real PostgreSQL comparison integration (including no mutation and
+cross-target rejection), frontend format/lint/typecheck/Vitest 20/20/build/audit,
+`govulncheck` with no vulnerabilities, Compose configuration and all three
+image builds, Docker Gitleaks 8.28.0 `--no-git --redact`, clean IDE diagnostics,
+and a dedicated AI security review with no medium, high, or critical defects.
 
-Phase 15 verification passed full Go tests, vet, and formatting; migration 6
-and sequential PostgreSQL integration; frontend
-Prettier/ESLint/typecheck/Vitest (15/15)/build; and baseline `govulncheck` and
-`npm audit` with zero vulnerabilities. Hosted CI, human security review, and
-the final combined Phase 15 checks are not complete. Controls therefore remain
-Implemented rather than Verified, and TM-007 remains Partially Mitigated. The
-application remains loopback-only.
-
-The user explicitly overrides the normal new-session transition rule and has
-assigned Phase 16 next in this same session, but only after Phase 15 receives a
-separate verified commit. No documentation commit was created here.
+Hosted CI and human security review remain incomplete. Controls remain
+Implemented rather than Verified, TM-007 remains Partially Mitigated, and the
+application remains loopback-only. Phase 17 — Export and Reporting is next in
+the plan but is not assigned. No Phase 16 commit is claimed by this
+documentation update.

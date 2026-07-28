@@ -128,6 +128,10 @@ transaction.
 Phase 15 score and value-free cookie snapshots cross this boundary only through
 migration 6's normalised constrained rows and the same atomic completion
 transaction. Complete cookie values remain absent.
+Phase 16 comparison is read-only at this boundary. It loads persisted scans,
+findings, transactions, scores, value-free cookies, and certificates through
+repository methods; PostgreSQL integration verifies unchanged before/after
+state.
 
 ### TB-06 — Stored data to user-facing output
 
@@ -137,6 +141,8 @@ Output encoding and export sanitisation are required.
 Phase 15 renders score deductions, findings, redirect/header metadata,
 value-free cookie attributes, and TLS fields through React text nodes. Export
 generation remains unimplemented.
+Phase 16 likewise renders timestamped history and historical score, finding,
+header, cookie, redirect, and certificate differences as inert React text.
 
 ## 5. Assets
 
@@ -471,6 +477,10 @@ details, redirect/header values, cookie names, and certificate fields, with no
 unsafe HTML insertion. A production CSP for WebGuard itself, Phase 15 human
 review, and hosted evidence remain pending, so TM-007 remains Partially
 Mitigated.
+Phase 16 extends this path to stored historical comparisons. Hostile finding
+titles, URLs, evidence, and header values remain text, with no injected script
+or image elements. Human review and hosted CI remain pending, so TM-007 remains
+Partially Mitigated.
 
 ### TM-008 — Log injection
 
@@ -577,6 +587,14 @@ security attributes only. Migration 6, the API wire model, and the TypeScript
 model have no cookie-value field. PostgreSQL, API-client, and UI tests confirm
 value exclusion. Human and hosted review remain incomplete.
 
+Phase 16 compares only those value-free attributes and defensively rewrites any
+persisted `Set-Cookie` header values to `[REDACTED]`. Old cookie comparison is
+explicitly unavailable when either score snapshot is absent. Score-snapshot
+presence is the deliberate availability marker because migration 6 introduced
+score and cookie snapshots atomically; a zero-cookie snapshot-era scan is
+available as an empty result. Docker Gitleaks found no leaks. Reports remain a
+later checkpoint.
+
 ### TM-010 — SQL injection
 
 **Scenario**
@@ -614,6 +632,9 @@ covered by repository/API tests.
 Phase 15 extends parameterised access to score and value-free cookie snapshot
 writes and retrieval. Migrations through 6 and the target then scan repository
 integration suites passed sequentially in the current session.
+Phase 16 performs no direct SQL construction; it composes existing repository
+read methods. The real PostgreSQL comparison integration passed and confirmed
+that comparison does not mutate either scan.
 
 ### TM-011 — CSV formula injection
 
@@ -757,6 +778,9 @@ URL, address, database, panic, and raw rule-evaluation details. Rule errors are
 reduced to a fixed category plus validated rule ID/version. The Phase 10
 findings GET API uses sanitised not-found, malformed-ID, and internal-error
 responses.
+Phase 16 adds stable errors for invalid query UUIDs, identical scans,
+cross-target scans, incomplete scans, and missing scans. Unexpected comparison
+failures return the existing generic envelope and log only a fixed error type.
 
 ### TM-015 — Vulnerable or compromised dependencies
 
@@ -800,6 +824,10 @@ scanning remains unconfigured, so this threat is not Mitigated. Phase 15
 baseline `govulncheck` and current npm audit reported zero vulnerabilities.
 Docker images were built for baseline `f5019ed` before Phase 15, but no Phase 15
 image build, container scan, or hosted-CI result is claimed.
+Phase 16 `govulncheck` and frontend audit reported no vulnerabilities, and
+Compose configuration plus backend/frontend/migrate image builds passed.
+Docker Gitleaks 8.28.0 `--no-git --redact` found no leaks. Hosted CI and
+container vulnerability scanning remain incomplete.
 
 ### TM-016 — Insecure AI-generated code
 
@@ -857,6 +885,15 @@ build remain incomplete. Under the user's explicit same-session override,
 Phase 15 is complete at the local implementation boundary and Phase 16 is
 assigned next after a separate verified Phase 15 commit.
 
+Phase 16 starts from commit `22b04aa` and adds deterministic unit/API/frontend
+coverage plus a real PostgreSQL comparison integration that proves no mutation
+and cross-target rejection. Tests cover stable rule-family matching,
+rule-version changes, false-match resistance, unavailable old score/cookie
+snapshots, and hostile inert rendering. Dedicated AI review SR-026-09 found no
+medium, high, or critical defect. Hosted CI and human review remain incomplete.
+Phase 16 and Milestone 7 are complete at the local implementation boundary;
+Phase 17 is not assigned.
+
 ## 8. Security Assumptions
 
 The current design assumes:
@@ -893,6 +930,11 @@ Even after controls are implemented, some risks will remain:
 - Posture scores are deterministic summaries of observed configuration under a
   recorded model version. They do not measure total website security, and
   historical scans without snapshots remain explicitly unavailable.
+- Comparison reports persisted configuration differences, not proof that a
+  target became exploitable or secure. Stable identity mappings may need
+  extension when new multi-instance rule families are introduced.
+- Cookie comparison availability currently relies on migration 6's invariant
+  that score and value-free cookie snapshots are introduced atomically.
 
 Residual risks must be documented in reports and release reviews.
 

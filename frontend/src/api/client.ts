@@ -1,4 +1,5 @@
 import type { CreateTargetInput, Target } from '../types/target'
+import type { ScanComparisonResponse } from '../types/compare'
 import type {
   CertificateObservation,
   CookieObservation,
@@ -94,6 +95,22 @@ export async function listScans(
   )
   const payload = await parseResponse<{ scans: Scan[] }>(response)
   return Array.isArray(payload.scans) ? payload.scans : []
+}
+
+export async function compareScans(
+  baseScanId: string,
+  currentScanId: string,
+  signal?: AbortSignal,
+): Promise<ScanComparisonResponse> {
+  const parameters = new URLSearchParams({
+    base: baseScanId,
+    current: currentScanId,
+  })
+  const response = await fetch(`/api/v1/scans/compare?${parameters}`, {
+    headers: { Accept: 'application/json' },
+    signal,
+  })
+  return parseResponse<ScanComparisonResponse>(response)
 }
 
 export async function getScan(

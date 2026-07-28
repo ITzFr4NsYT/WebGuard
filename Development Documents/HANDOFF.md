@@ -4,63 +4,59 @@
 
 - Date: 2026-07-28
 - Branch: `master`
-- Phase 15 baseline: `f5019ed` (completed Phases 12–14)
-- Last completed objective: Phase 15 — Scoring and Results Interface
+- Phase 16 baseline: `22b04aa` (completed Phase 15)
+- Last completed objective: Phase 16 — Scan History and Comparison
+- Milestone 7: complete
 - Status: complete at the local implementation boundary
-- Next assigned objective: Phase 16 — Scan History and Comparison
-- Transition: the user explicitly allows Phase 16 in this same session after a
-  separate verified Phase 15 commit
+- Next planned objective: Phase 17 — Export and Reporting
+- Assignment: Phase 17 is not assigned; stop at this boundary
 - Deployment boundary: loopback-only; no authentication, tenant isolation, or
   public/shared deployment approval
 
-## Implemented Phase 15 state
+## Implemented Phase 16 state
 
-- `backend/internal/scoring` model version 1 starts at 100, applies
-  Critical/High/Medium/Low/Informational deductions of 25/15/8/3/0, clamps to
-  0–100, emits the six planned categories, and deduplicates explicit root
-  issues.
-- Migration `00006_create_score_and_cookie_snapshots.sql` stores normalised,
-  constrained, immutable per-scan score/category/deduction snapshots and at
-  most 384 value-free cookie observations.
-- Completed scans atomically persist transactions, findings, TLS observations,
-  score snapshots, cookie observations, and terminal state.
-- Existing pre-migration scans are not rescored; the score API/UI reports
-  unavailable.
-- Implemented GET resources:
-  - `/api/v1/scans/{scanId}/score`
-  - `/api/v1/scans/{scanId}/cookies`
-  - `/api/v1/scans/{scanId}/certificates`
-- The React results interface has focused score, findings/filter/detail,
-  redirect-chain, cookie-summary, TLS-summary, and limitations views.
-- Target-controlled data is rendered through inert React text. Cookie values
-  are absent from the snapshot/API/UI model.
+- `backend/internal/compare` reads persisted data only and does not mutate scan
+  history.
+- `GET /api/v1/scans/compare?base={scanId}&current={scanId}` requires valid
+  UUIDs and two distinct completed scans belonging to the same target.
+- Persisted score, response headers, value-free cookie attributes, redirects,
+  certificates, and findings are compared deterministically.
+- Findings are classified as new, resolved, changed, or unchanged using stable
+  rule-family identity, affected URL, and rule-specific identity evidence.
+  Rule-version changes remain visible as changed; conservative fallback avoids
+  unrelated multi-instance matches.
+- Pre-migration score and cookie snapshots are explicitly unavailable. Cookie
+  availability is deliberately inferred from score-snapshot presence because
+  migration 6 introduced both atomically; a zero-cookie snapshot-era scan is
+  therefore available as an empty result.
+- The frontend provides timestamped score-aware history, same-target
+  distinct-scan selectors, comparison error/unavailable states, and inert
+  rendering of historical values.
 
 ## Verification evidence
 
-- Full Go tests, vet, and clean formatting passed.
-- PostgreSQL migrations through version 6 passed.
-- `TestPhase2Database` then `TestScanRepositoryIntegration` passed
-  sequentially against PostgreSQL.
-- Frontend format, lint, typecheck, 15/15 tests, and production build passed.
-- Baseline `govulncheck` and current `npm audit` reported zero vulnerabilities.
-- `git diff --check` has no whitespace errors; Windows line-ending warnings may
-  be emitted.
+- Clean Go formatting, module verification, vet, uncached full tests, and
+  API/migrate builds passed.
+- Migrations through 6 and PostgreSQL target/scan integration passed.
+- The real PostgreSQL comparison integration passed, including no-mutation and
+  cross-target-rejection assertions.
+- Frontend format, lint, typecheck, Vitest 20/20, build, and audit passed.
+- `govulncheck` reported no vulnerabilities.
+- Compose configuration and backend, frontend, and migrate image builds passed.
+- Docker Gitleaks 8.28.0 `--no-git --redact` found no leaks.
+- IDE diagnostics were clean.
+- Dedicated AI security review found no medium, high, or critical defects.
 
 ## Evidence boundaries
 
-- The historic Phase 14 session did not run migration 5 or PostgreSQL
-  integration. This current session later ran them successfully and committed
-  the completed Phase 12–14 baseline as `f5019ed`.
-- Docker backend, frontend, and migrate images were successfully built for
-  baseline `f5019ed` before Phase 15 began. No Phase 15 image build is claimed.
-- Hosted CI, Phase 15 human security review, and final combined Phase 15 checks
-  are not complete.
+- Hosted CI and Phase 16 human security review are not complete.
 - Security requirements remain Implemented, not Verified. TM-007 remains
   Partially Mitigated.
+- The application remains loopback-only.
+- Phase 16 has not yet been committed; the parent session will create that
+  commit.
 
 ## Immediate next action
 
-Create the separately verified Phase 15 commit when explicitly performed by
-the parent session, then continue with the already assigned Phase 16 scope.
-Do not begin export/reporting work. No commit was created by this documentation
-update.
+Create the Phase 16 completion commit in the parent session. Do not begin Phase
+17 export/reporting work unless it is explicitly assigned.

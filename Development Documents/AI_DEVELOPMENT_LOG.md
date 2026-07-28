@@ -1107,3 +1107,82 @@ Phase 15 is complete at the local implementation boundary. The user explicitly
 overrides the normal new-session rule and assigns Phase 16 next in this same
 session, after a separate verified Phase 15 commit. This documentation task did
 not create that commit.
+
+---
+
+## Phase 16 — Scan History and Comparison
+
+### Task
+
+Starting from Phase 15 commit `22b04aa`, implement timestamped scan history and
+deterministic same-target comparison without beginning export or reporting.
+
+### AI contribution
+
+Added the read-only `backend/internal/compare` service and
+`GET /api/v1/scans/compare?base={scanId}&current={scanId}`. The service requires
+two distinct completed scans for one target and compares only persisted score,
+finding, response-header, value-free cookie, redirect, and certificate data.
+
+Finding matching uses stable rule-family identity, affected URL, and
+rule-specific stable evidence. It deterministically reports new, resolved,
+changed, and unchanged findings, retains both historical snapshots, shows rule
+version changes as changed, and uses conservative sequence fallback for
+multi-instance findings when stable evidence is incomplete. Historical scores
+and cookies are explicitly unavailable when a scan predates migration 6.
+
+Added typed frontend comparison support, timestamped score-aware same-target
+history selectors, and focused score, finding, header, cookie, redirect, and
+certificate movement views. Target-controlled historical values remain inert
+React text.
+
+### Human verification
+
+No Phase 16 human security review or hosted-CI run is claimed. A dedicated AI
+security review found no medium, high, or critical defect. Controls remain
+Implemented rather than Verified, and TM-007 remains Partially Mitigated.
+
+### Security decisions and caveats
+
+- Comparison is read-only and never rescans, rewrites, or recomputes historical
+  records.
+- UUID, distinct-scan, same-target, and completed-scan validation is enforced
+  by the API/service boundary.
+- Cookie comparison availability is deliberately inferred from score-snapshot
+  availability because migration 6 introduced both snapshots atomically. This
+  distinguishes a post-migration zero-cookie scan (available and empty) from an
+  older scan without cookie snapshots without adding a separate marker.
+- Header comparison retains only persisted bounded headers and defensively
+  rewrites any `Set-Cookie` value to `[REDACTED]`.
+- Export and report generation remain unimplemented.
+
+### Tests and evidence
+
+- Clean `gofmt`, `go mod verify`, `go vet ./...`, uncached full Go tests, and
+  API/migrate builds passed.
+- Migrations through 6 and PostgreSQL target/scan integration passed.
+- `TestComparisonRepositoryIntegration` passed against real PostgreSQL and
+  verified every persisted comparison dimension, no history mutation, and
+  cross-target rejection.
+- Unit and API tests cover distinct/completed/same-target validation,
+  deterministic ordering, rule-version changes, false-match resistance,
+  unavailable old score/cookie snapshots, redacted headers, and camel-case API
+  output.
+- Frontend format, lint, typecheck, Vitest 20/20, production build, and audit
+  passed; the audit reported zero vulnerabilities.
+- Frontend tests cover distinct same-target selection, timestamps, score
+  availability, all finding classifications, historical rule versions,
+  unavailable snapshots, and inert hostile strings.
+- `govulncheck` reported no vulnerabilities.
+- Docker Compose configuration and backend, frontend, and migrate image builds
+  passed.
+- Docker Gitleaks 8.28.0 with `--no-git --redact` found no leaks.
+- IDE diagnostics were clean.
+- Hosted CI and human security review remain incomplete.
+
+### Completion and transition
+
+Phase 16 and Milestone 7 are complete at the local implementation boundary.
+Phase 17 — Export and Reporting is next in the plan but is not assigned. Work
+stops at this boundary, and no Phase 16 commit is claimed by this documentation
+update.

@@ -480,6 +480,110 @@ func TestScoreAPIUnavailableForHistoricalScan(t *testing.T) {
 	}
 }
 
+func TestScanCompareReturnsCamelCaseContract(t *testing.T) {
+	baseID, currentID, targetID := uuid.New(), uuid.New(), uuid.New()
+	store := defaultAPIScanStore()
+	store.get = func(_ context.Context, id uuid.UUID) (scan.Scan, error) {
+		switch id {
+		case baseID, currentID:
+			return completeAPIScan(id, targetID), nil
+		default:
+			return scan.Scan{}, scan.ErrNotFound
+		}
+	}
+	store.score = func(_ context.Context, id uuid.UUID) (scoring.Result, error) {
+		overall := 90
+		if id == currentID {
+			overall = 95
+		}
+		return scoring.Result{
+			ModelVersion: 1, OverallScore: overall,
+			CategoryScores: []scoring.CategoryScore{{Category: scoring.TransportSecurity, Score: overall}},
+		}, nil
+	}
+	store.cookies = func(_ context.Context, id uuid.UUID) ([]scan.CookieObservation, error) {
+		return []scan.CookieObservation{{
+			Sequence: 0, HopSequence: 0, Name: "session", Path: "/", HostOnly: true,
+			Secure: id == currentID,
+		}}, nil
+	}
+	router := testScanRouter(store, defaultAPIScanRunner(), io.Discard)
+
+	response := serve(
+		router,
+		http.MethodGet,
+		"/api/v1/scans/compare?base="+baseID.String()+"&current="+currentID.String(),
+	)
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
+	}
+	var body map[string]any
+	decodeResponse(t, response, &body)
+	for _, key := range []string{
+		"targetPublicId", "baseScanId", "currentScanId", "availability", "score",
+		"findings", "headers", "cookies", "redirects", "certificates",
+	} {
+		if _, ok := body[key]; !ok {
+			t.Fatalf("missing camelCase key %q in %s", key, response.Body.String())
+		}
+	}
+	if strings.Contains(response.Body.String(), `"target_public_id"`) ||
+		strings.Contains(response.Body.String(), `"model_version"`) ||
+		strings.Contains(response.Body.String(), `"http_only"`) {
+		t.Fatalf("snake_case leaked into comparison contract: %s", response.Body.String())
+	}
+}
+
+func TestScanCompareErrorMapping(t *testing.T) {
+	baseID, currentID, targetID := uuid.New(), uuid.New(), uuid.New()
+	tests := []struct {
+		name   string
+		path   string
+		change func(*apiScanStoreStub)
+		status int
+		code   string
+	}{
+		{"missing base", "/api/v1/scans/compare?current=" + currentID.String(), nil, 400, "INVALID_BASE_SCAN_ID"},
+		{"invalid current", "/api/v1/scans/compare?base=" + baseID.String() + "&current=no", nil, 400, "INVALID_CURRENT_SCAN_ID"},
+		{"same", "/api/v1/scans/compare?base=" + baseID.String() + "&current=" + baseID.String(), nil, 400, "COMPARISON_SAME_SCAN"},
+		{"not found", "/api/v1/scans/compare?base=" + baseID.String() + "&current=" + currentID.String(), func(store *apiScanStoreStub) {
+			store.get = func(context.Context, uuid.UUID) (scan.Scan, error) { return scan.Scan{}, scan.ErrNotFound }
+		}, 404, "SCAN_NOT_FOUND"},
+		{"target mismatch", "/api/v1/scans/compare?base=" + baseID.String() + "&current=" + currentID.String(), func(store *apiScanStoreStub) {
+			store.get = func(_ context.Context, id uuid.UUID) (scan.Scan, error) {
+				itemTarget := targetID
+				if id == currentID {
+					itemTarget = uuid.New()
+				}
+				return completeAPIScan(id, itemTarget), nil
+			}
+		}, 400, "COMPARISON_TARGET_MISMATCH"},
+		{"incomplete", "/api/v1/scans/compare?base=" + baseID.String() + "&current=" + currentID.String(), func(store *apiScanStoreStub) {
+			store.get = func(_ context.Context, id uuid.UUID) (scan.Scan, error) {
+				item := completeAPIScan(id, targetID)
+				if id == currentID {
+					item.Status = scan.StatusRunning
+					item.CompletedAt = nil
+				}
+				return item, nil
+			}
+		}, 400, "COMPARISON_SCAN_INCOMPLETE"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			store := defaultAPIScanStore()
+			store.get = func(_ context.Context, id uuid.UUID) (scan.Scan, error) {
+				return completeAPIScan(id, targetID), nil
+			}
+			if test.change != nil {
+				test.change(&store)
+			}
+			response := serve(testScanRouter(store, defaultAPIScanRunner(), io.Discard), http.MethodGet, test.path)
+			assertAPIError(t, response, test.status, test.code)
+		})
+	}
+}
+
 func defaultAPIScanStore() apiScanStoreStub {
 	return apiScanStoreStub{
 		get: func(_ context.Context, id uuid.UUID) (scan.Scan, error) {

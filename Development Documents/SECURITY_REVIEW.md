@@ -874,3 +874,103 @@ remain Implemented rather than Verified, and TM-007 remains Partially
 Mitigated. The user explicitly overrides the normal new-session rule and
 assigns Phase 16 next in this same session after a separate verified Phase 15
 commit. This record is not that commit and is not human-review evidence.
+
+---
+
+## SR-026-09 — Phase 16 Scan History and Comparison
+
+- **Date:** 2026-07-28
+- **Baseline commit:** `22b04aa`
+- **Scope:** `backend/internal/compare/`, comparison API routing/handling, typed
+  frontend comparison support, and `frontend/src/features/scans/`
+- **Requirements and threats:** SR-011–SR-019, SR-025–SR-028, TM-007–TM-010,
+  TM-014–TM-016
+- **Review type:** Dedicated AI security review and local implementation
+  evidence record; no human-review or hosted-CI claim
+
+### Review focus
+
+- Read-only use of persisted historical records and absence of scan mutation
+- Valid UUIDs, distinct scans, same-target enforcement, and completed status
+- Deterministic new/resolved/changed/unchanged finding matching
+- Stable rule-family identity, rule-version visibility, duplicate-instance
+  fallback, and false-match resistance
+- Persisted-only score, header, value-free cookie, redirect, and certificate
+  differences
+- Explicit old-snapshot unavailability and zero-cookie availability semantics
+- `Set-Cookie` defence in depth, bounded API output, sanitised errors, and inert
+  rendering of hostile historical values
+
+### Result
+
+No medium, high, or critical security defect was identified in the reviewed
+Phase 16 scope. `backend/internal/compare` depends only on repository read
+methods. The real PostgreSQL integration snapshots both scans before and after
+comparison and confirms that no persisted state changes.
+
+`GET /api/v1/scans/compare?base={scanId}&current={scanId}` rejects malformed or
+nil identifiers, identical scans, scans from different targets, incomplete
+scans, and missing scans with stable sanitised errors. Findings are matched by
+rule ID and affected URL plus bounded rule-family-specific identity evidence.
+Rule version is deliberately excluded from identity and included in change
+detection, so historical rule upgrades are shown as changed. Conservative
+sequence fallback and deterministic canonical sorting reduce unrelated
+multi-instance matches; focused tests cover false-match cases.
+
+Only persisted score snapshots, bounded response headers, value-free cookie
+observations, ordered redirect transactions, and certificate observations are
+compared. Historical scans without migration 6 score snapshots return score
+and cookie comparison as explicitly unavailable rather than being rescored.
+Cookie availability is deliberately inferred from score-snapshot presence
+because migration 6 creates score and cookie snapshots atomically; a
+snapshot-era scan with zero cookie rows is therefore available and empty.
+Header comparison rewrites any persisted `Set-Cookie` values to `[REDACTED]`.
+
+The frontend offers timestamped score-aware history for the selected target and
+requires two distinct scans. It displays score movement, all four finding
+classifications, both historical rule versions, and header/cookie/redirect/TLS
+changes. React renders all historical strings as text, with explicit
+unavailable, empty, loading, and error states.
+
+### Verification evidence
+
+- Clean `gofmt`, `go mod verify`, `go vet ./...`, uncached full Go tests, and
+  API/migrate builds passed.
+- Migrations through 6 and PostgreSQL target/scan integration passed.
+- `TestComparisonRepositoryIntegration` passed against real PostgreSQL,
+  covering every persisted dimension, rule-version change, history
+  non-mutation, and cross-target rejection.
+- Comparison unit/API tests cover validation, deterministic classification and
+  ordering, false-match resistance, unavailable old snapshots, header
+  redaction, and stable camel-case output.
+- Frontend format, lint, typecheck, Vitest 20/20, build, and audit passed; audit
+  reported zero vulnerabilities.
+- Frontend tests cover same-target distinct-scan selection, timestamp/score
+  history, all classifications, both rule versions, unavailable snapshots, and
+  inert hostile strings.
+- `govulncheck` reported no vulnerabilities.
+- Docker Compose configuration and backend, frontend, and migrate image builds
+  passed.
+- Docker Gitleaks 8.28.0 `--no-git --redact` found no leaks.
+- IDE diagnostics were clean.
+- Dedicated AI security review found no medium, high, or critical defect.
+
+### Residual risks and boundaries
+
+- Hosted CI and human security review remain incomplete.
+- Finding identity is intentionally rule-family-specific. New multi-instance
+  rule families may require an explicit stable identity mapping.
+- Empty cookie snapshots use score-snapshot presence as their availability
+  marker under migration 6's atomic persistence invariant.
+- Historical comparisons are configuration differences, not proof that a
+  target became exploitable or secure.
+- Authentication, tenant isolation, rate limiting, exports, and reporting
+  remain unimplemented; deployment remains loopback-only.
+
+### Status and transition
+
+Phase 16 and Milestone 7 are complete at the local implementation boundary.
+Linked controls remain Implemented rather than Verified, and TM-007 remains
+Partially Mitigated. Phase 17 — Export and Reporting is next in the plan but is
+not assigned. Work stops at this boundary. This record does not claim a Phase
+16 commit or human review.

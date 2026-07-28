@@ -42,6 +42,7 @@ func newRouter(
 		scanHandler := NewScanHandler(scans, runner, logger)
 		mux.HandleFunc("POST /api/v1/targets/{targetId}/scans", scanHandler.Create)
 		mux.HandleFunc("GET /api/v1/targets/{targetId}/scans", scanHandler.ListForTarget)
+		mux.HandleFunc("GET /api/v1/scans/compare", scanHandler.Compare)
 		mux.HandleFunc("GET /api/v1/scans/{scanId}", scanHandler.Get)
 		mux.HandleFunc("GET /api/v1/scans/{scanId}/transactions", scanHandler.Transactions)
 		mux.HandleFunc("GET /api/v1/scans/{scanId}/findings", scanHandler.Findings)

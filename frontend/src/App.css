@@ -200,6 +200,59 @@ h1 {
   font: inherit;
 }
 
+.comparison-controls {
+  padding: 1rem;
+  border: 1px solid #2d3c35;
+  border-radius: 0.65rem;
+  background: #0c1210;
+}
+
+.comparison-controls h3 {
+  margin: 0 0 0.4rem;
+  color: #e5eee9;
+}
+
+.comparison-controls > div:first-of-type {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
+  align-items: end;
+  gap: 0.75rem;
+}
+
+.comparison-controls label {
+  display: grid;
+  gap: 0.4rem;
+  color: #cedbd5;
+  font-size: 0.8rem;
+  font-weight: 650;
+}
+
+.comparison-controls select {
+  min-width: 0;
+  padding: 0.65rem;
+  border: 1px solid #405249;
+  border-radius: 0.45rem;
+  color: #f4f8f6;
+  background: #111815;
+  font: inherit;
+}
+
+.comparison-controls button {
+  padding: 0.65rem 0.9rem;
+  border: 1px solid #78e0ad;
+  border-radius: 0.45rem;
+  color: #07100c;
+  background: #78e0ad;
+  font: inherit;
+  font-weight: 750;
+  cursor: pointer;
+}
+
+.comparison-controls button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
 .target-form input:not([type='checkbox']) {
   width: 100%;
   box-sizing: border-box;
@@ -318,7 +371,7 @@ h1 {
   text-transform: uppercase;
 }
 
-.scan-history-button span:last-child,
+.scan-history-button span:nth-child(n + 2),
 .transaction-url,
 .finding-url,
 .scan-summary dd,
@@ -327,6 +380,11 @@ h1 {
 .finding-evidence dd,
 .finding-references li {
   overflow-wrap: anywhere;
+}
+
+.scan-history-button span:nth-child(n + 3) {
+  color: #91a69b;
+  font-size: 0.75rem;
 }
 
 .result-section {
@@ -433,6 +491,99 @@ h1 {
 .deduction-points {
   color: #ee8d78;
   font-weight: 700;
+}
+
+.score-movement {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin: 1rem 0;
+  padding: 1rem;
+  border: 1px solid #35483f;
+  border-radius: 0.55rem;
+  background: #111815;
+}
+
+.score-movement span {
+  color: #91a69b;
+}
+
+.score-movement > span:nth-child(2) {
+  color: #78e0ad;
+  font-size: 1.4rem;
+  font-weight: 750;
+}
+
+.score-movement strong {
+  color: #e5eee9;
+  font-size: 1.4rem;
+}
+
+.finding-comparison-grid {
+  display: grid;
+  gap: 1rem;
+}
+
+.finding-comparison-grid > section {
+  padding: 0.9rem;
+  border: 1px solid #2d3c35;
+  border-radius: 0.55rem;
+  background: #111815;
+}
+
+.comparison-list {
+  display: grid;
+  gap: 0.65rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.comparison-list > li {
+  display: grid;
+  gap: 0.4rem;
+  min-width: 0;
+  padding: 0.8rem;
+  overflow-wrap: anywhere;
+  border: 1px solid #2d3c35;
+  border-radius: 0.45rem;
+  color: #cedbd5;
+  background: #0c1210;
+  font-size: 0.82rem;
+}
+
+.comparison-list > li > span {
+  color: #91a69b;
+}
+
+.comparison-snapshots,
+.field-change-list {
+  display: grid;
+  gap: 0.45rem;
+  margin: 0.4rem 0 0;
+}
+
+.comparison-snapshots > div,
+.field-change-list > div {
+  display: grid;
+  grid-template-columns: minmax(6rem, 0.25fr) minmax(0, 1fr);
+  gap: 0.5rem;
+}
+
+.comparison-snapshots dt,
+.field-change-list dt {
+  color: #91a69b;
+  font-size: 0.74rem;
+  font-weight: 700;
+}
+
+.comparison-snapshots dd,
+.field-change-list dd {
+  display: grid;
+  gap: 0.2rem;
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 
 .finding-filters {
@@ -794,6 +945,10 @@ details summary {
   .scan-controls {
     align-items: stretch;
     flex-direction: column;
+  }
+
+  .comparison-controls > div:first-of-type {
+    grid-template-columns: 1fr;
   }
 
   .field-wide {
