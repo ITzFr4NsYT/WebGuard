@@ -7,9 +7,10 @@ syntax-only URL normalisation, IP/DNS destination validation, pinned outbound
 HTTP connections, fully revalidated manual redirects, persisted scan
 transactions, and a deterministic versioned rules engine with constrained,
 immutable finding persistence. Phases 11–14 add bounded CSP, value-free cookie,
-controlled CORS, and TLS certificate analysis. The production registry contains
-47 rules: ten header/transport, 13 CSP, ten cookie, seven contextual CORS, and
-seven TLS rules.
+controlled CORS, and TLS certificate analysis. Phase 15 adds versioned,
+persisted posture scores and a focused analyst results interface. The
+production registry contains 47 rules: ten header/transport, 13 CSP, ten
+cookie, seven contextual CORS, and seven TLS rules.
 
 Scanning is available only for registered targets whose authorisation was
 confirmed. Production scans evaluate HTTPS enforcement and downgrade behavior,
@@ -35,9 +36,12 @@ findings UI. Every HTTPS redirect attempt also retains bounded leaf-certificate
 metadata, including failed verification attempts, and evaluates validity,
 hostname, trust, self-signing, 30-day expiry, and reliably detectable weak
 cryptography without weakening TLS verification or issuing extra requests.
-Authentication,
-exports, and reporting remain later work, so this local-development prototype
-is not approved for public deployment.
+The results interface displays the overall and six category scores, transparent
+root-deduplicated deductions, filterable finding details, redirect history,
+value-free cookie attributes, bounded TLS observations, and explicit tool
+limitations. Authentication, comparison, exports, and reporting remain later
+work, so this local-development prototype is not approved for public
+deployment.
 
 ## Prerequisites
 
@@ -112,10 +116,12 @@ metadata, and follows at most five redirects.
 
 The scan API runs synchronously under a scan-wide deadline and a bounded
 process-local concurrency limit. It persists a terminal scan status, ordered
-HTTP transaction metadata, and bounded TLS certificate observations, including
-partial chains and certificate evidence on safe failures. Response
-bodies and complete cookie/authentication values are never stored; sensitive
-headers are redacted and URL query values are omitted from scan records.
+HTTP transaction metadata, bounded TLS certificate observations, immutable
+versioned score snapshots, and bounded value-free cookie observations.
+Transactions, findings, certificates, score data, cookie observations, and the
+terminal state are committed atomically. Response bodies and complete
+cookie/authentication values are never stored; sensitive headers are redacted
+and URL query values are omitted from scan records.
 
 ## Rules and findings
 
@@ -137,7 +143,14 @@ immutable leaf-certificate observations per scan and keeps them atomic with
 transactions, findings, and terminal state. The production registry
 contains the ten deterministic Phase 10 header/transport rules, 13 Phase 11 CSP
 rules, ten Phase 12 cookie rules, seven Phase 13 CORS rules, and seven Phase 14
-TLS rules. The CSP parser handles multiple enforced
+TLS rules. Migration `00006_create_score_and_cookie_snapshots.sql` adds
+normalised, constrained, immutable score/category/deduction snapshots and
+bounded value-free cookie observations. New completed scans use scoring model
+version 1: start at 100; deduct 25/15/8/3/0 for
+Critical/High/Medium/Low/Informational root issues; clamp scores to 0–100; and
+produce the six planned category scores. Explicit root mappings prevent
+overlapping findings from being penalised twice. Existing scans are not
+silently rescored and report score unavailable. The CSP parser handles multiple enforced
 and report-only header
 fields as separate policies and uses the first occurrence of a duplicate
 directive while emitting a diagnostic. Parsing is capped at 16 headers per
@@ -169,8 +182,9 @@ assessment. Certificate fields are control-stripped and bounded; DNS names are
 deduplicated and sorted. The seven rules cover expired and not-yet-valid
 certificates, hostname mismatch, untrusted chains, self-signed leaf
 certificates, expiry within 30 days, and MD2/MD5/SHA-1 signatures or RSA keys
-below 2048 bits. TLS metadata has no public API or dedicated frontend view yet;
-that analyst-facing work belongs to Phase 15.
+below 2048 bits. Phase 15 exposes the persisted observations through a
+versioned API and dedicated inert frontend summary without expanding the
+Phase 14 collection scope.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
@@ -183,6 +197,9 @@ that analyst-facing work belongs to Phase 15.
 | `GET` | `/api/v1/scans/{scanId}` | Retrieve a scan result |
 | `GET` | `/api/v1/scans/{scanId}/transactions` | Retrieve ordered HTTP transactions |
 | `GET` | `/api/v1/scans/{scanId}/findings` | Retrieve ordered persisted security findings |
+| `GET` | `/api/v1/scans/{scanId}/score` | Retrieve the immutable score snapshot or explicit historical unavailability |
+| `GET` | `/api/v1/scans/{scanId}/cookies` | Retrieve bounded value-free cookie observations |
+| `GET` | `/api/v1/scans/{scanId}/certificates` | Retrieve bounded TLS certificate observations |
 
 Example registration:
 
@@ -292,19 +309,25 @@ explicitly local-only and must not be used for shared or hosted deployments.
 - [`SECURITY_REVIEW.md`](Development%20Documents/SECURITY_REVIEW.md)
 - [`HANDOFF.md`](Development%20Documents/HANDOFF.md)
 
-## Phase 14 completion and verification
+## Phase 15 completion and verification
 
-Phase 14 is complete at the local implementation boundary. Phase 15 is next and
-has not been assigned.
+Phase 15 — Scoring and Results Interface is complete at the local
+implementation boundary, based on commit `f5019ed`. In the current session,
+migrations through version 6 and the sequential PostgreSQL repository
+integration suites passed; this also supplies later migration 5/PostgreSQL
+evidence that was unavailable in the historic Phase 14 implementation session.
+The Phase 12–14 baseline, including migration 5, was committed as `f5019ed`.
+Docker images were successfully built for that baseline before Phase 15 began.
+That is not evidence of a Phase 15 image build.
 
-Local verification passed: `go test ./...`, `go vet ./...`, clean `gofmt -l
-.`, `go mod verify`, API and migrate builds, frontend
-Prettier/ESLint/typecheck/Vitest (10/10)/build, and `npm audit` with 0
-vulnerabilities after the lockfile updated `brace-expansion` from 5.0.7 to
-5.0.8. `govulncheck` reported no Go vulnerabilities. `docker compose config
---quiet` passed, but Docker Desktop was not
-running, so image builds, migration 5 execution, conditional PostgreSQL tests,
-and Docker Gitleaks could not run. Hosted CI was not run. No commit was created.
-Security requirements remain Implemented, not Verified, and relevant threats
-remain Implemented or Partially Mitigated rather than Mitigated where review,
-hosted, deployment, authentication, or route-coverage requirements remain.
+Phase 15 verification passed full Go tests, vet, and formatting; migration 6
+and sequential PostgreSQL integration; frontend
+Prettier/ESLint/typecheck/Vitest (15/15)/build; and baseline `govulncheck` and
+`npm audit` with zero vulnerabilities. Hosted CI, human security review, and
+the final combined Phase 15 checks are not complete. Controls therefore remain
+Implemented rather than Verified, and TM-007 remains Partially Mitigated. The
+application remains loopback-only.
+
+The user explicitly overrides the normal new-session transition rule and has
+assigned Phase 16 next in this same session, but only after Phase 15 receives a
+separate verified commit. No documentation commit was created here.

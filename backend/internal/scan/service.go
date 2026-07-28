@@ -15,6 +15,7 @@ import (
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/rules"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/scanner/cors"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/scanner/redirects"
+	"github.com/webguard-auditor/webguard-auditor/backend/internal/scoring"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/target"
 )
 
@@ -125,6 +126,11 @@ func (service *Service) Run(ctx context.Context, targetPublicID uuid.UUID) (Scan
 		outcome.Findings = []findings.Finding{}
 	} else {
 		outcome.Findings = ruleFindings
+		if outcome.Status == StatusCompleted {
+			outcome.Cookies = cookieObservations(chain)
+			score := scoring.Calculate(ruleFindings)
+			outcome.Score = &score
+		}
 	}
 	persistContext, cancelPersist := context.WithTimeout(context.Background(), persistenceTimeout)
 	defer cancelPersist()
@@ -248,6 +254,45 @@ func outcomeFrom(chain redirects.Chain, scanErr, contextErr error) Outcome {
 		}
 	}
 	return outcome
+}
+
+func cookieObservations(chain redirects.Chain) []CookieObservation {
+	result := make([]CookieObservation, 0)
+	for _, hop := range chain.Hops {
+		for _, observed := range hop.Cookies {
+			if observed.Name == "" || observed.Malformed || len(result) >= MaxCookieObservations {
+				continue
+			}
+			prefix := ""
+			if strings.HasPrefix(observed.Name, "__Host-") {
+				prefix = "__Host-"
+			} else if strings.HasPrefix(observed.Name, "__Secure-") {
+				prefix = "__Secure-"
+			}
+			sameSite := ""
+			if observed.SameSitePresent {
+				sameSite = observed.SameSite
+			}
+			domain := ""
+			if observed.DomainPresent {
+				domain = observed.Domain
+			}
+			path := ""
+			if observed.PathPresent {
+				path = observed.Path
+			}
+			result = append(result, CookieObservation{
+				Sequence: len(result), HopSequence: hop.Sequence, Name: observed.Name,
+				Domain: domain, Path: path, Secure: observed.Secure, HTTPOnly: observed.HTTPOnly,
+				SameSite: sameSite, Partitioned: observed.Partitioned,
+				HostOnly: !observed.DomainPresent, Prefix: prefix,
+			})
+		}
+		if len(result) >= MaxCookieObservations {
+			break
+		}
+	}
+	return result
 }
 
 func limitHeaders(headers map[string][]string) map[string][]string {

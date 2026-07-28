@@ -1,29 +1,55 @@
-import type { Finding, HTTPTransaction, Scan } from '../../types/scan'
+import type {
+  CertificateObservation,
+  CookieObservation,
+  Finding,
+  HTTPTransaction,
+  Scan,
+  ScanScore,
+} from '../../types/scan'
+import { CookieSummary } from './CookieSummary'
+import { FindingsTable } from './FindingsTable'
+import { RedirectChain } from './RedirectChain'
+import { ScoreSummary } from './ScoreSummary'
+import { TLSSummary } from './TLSSummary'
+import { ToolLimitations } from './ToolLimitations'
 
 interface ScanResultsProps {
   scan: Scan
   transactions: HTTPTransaction[]
   findings: Finding[]
-  loading: boolean
+  score: ScanScore | null
+  cookies: CookieObservation[]
+  certificates: CertificateObservation[]
+  transactionsLoading: boolean
   findingsLoading: boolean
+  scoreLoading: boolean
+  cookiesLoading: boolean
+  certificatesLoading: boolean
+  transactionsError: string
   findingsError: string
+  scoreError: string
+  cookiesError: string
+  certificatesError: string
 }
 
 export function ScanResults({
   scan,
   transactions,
   findings,
-  loading,
+  score,
+  cookies,
+  certificates,
+  transactionsLoading,
   findingsLoading,
+  scoreLoading,
+  cookiesLoading,
+  certificatesLoading,
+  transactionsError,
   findingsError,
+  scoreError,
+  cookiesError,
+  certificatesError,
 }: ScanResultsProps) {
-  const orderedTransactions = [...transactions].sort(
-    (left, right) => left.sequence - right.sequence,
-  )
-  const orderedFindings = [...findings].sort(
-    (left, right) => left.sequence - right.sequence,
-  )
-
   return (
     <section className="scan-results" aria-labelledby="scan-results-title">
       <div className="scan-result-heading">
@@ -64,107 +90,28 @@ export function ScanResults({
         </div>
       ) : null}
 
-      <h4>Security findings</h4>
-      {findingsLoading ? (
-        <p className="empty-state">Loading findings…</p>
-      ) : findingsError ? (
-        <div className="form-error scan-error" role="alert">
-          {findingsError}
-        </div>
-      ) : orderedFindings.length === 0 ? (
-        <p className="empty-state">No security findings were recorded.</p>
-      ) : (
-        <ol className="finding-list">
-          {orderedFindings.map((finding) => (
-            <li key={finding.publicId}>
-              <div className="finding-heading">
-                <strong>{finding.title}</strong>
-                <span
-                  className={`finding-severity finding-severity--${finding.severity}`}
-                >
-                  {finding.severity}
-                </span>
-              </div>
-              <p className="finding-url">{finding.affectedUrl}</p>
-              <p>
-                {finding.category} · {finding.confidence} confidence ·{' '}
-                {finding.ruleId}@{finding.ruleVersion}
-              </p>
-              <dl className="finding-details">
-                <div>
-                  <dt>Explanation</dt>
-                  <dd>{finding.explanation}</dd>
-                </div>
-                <div>
-                  <dt>Impact</dt>
-                  <dd>{finding.impact}</dd>
-                </div>
-                <div>
-                  <dt>Remediation</dt>
-                  <dd>{finding.remediation}</dd>
-                </div>
-              </dl>
-              <h5>Evidence</h5>
-              <dl className="finding-evidence">
-                {Object.entries(finding.evidence).map(([name, value]) => (
-                  <div key={name}>
-                    <dt>{name}</dt>
-                    <dd>{value}</dd>
-                  </div>
-                ))}
-              </dl>
-              <h5>References</h5>
-              <ul className="finding-references">
-                {finding.references.map((reference) => (
-                  <li key={reference}>{reference}</li>
-                ))}
-              </ul>
-            </li>
-          ))}
-        </ol>
-      )}
-
-      <h4>HTTP transactions</h4>
-      {loading ? (
-        <p className="empty-state">Loading transactions…</p>
-      ) : orderedTransactions.length === 0 ? (
-        <p className="empty-state">No HTTP transactions were recorded.</p>
-      ) : (
-        <ol className="transaction-list">
-          {orderedTransactions.map((transaction) => (
-            <li key={transaction.sequence}>
-              <div className="transaction-heading">
-                <strong>
-                  {transaction.method} {transaction.responseStatus}
-                </strong>
-                <span>{transaction.durationMs} ms</span>
-              </div>
-              <p className="transaction-url">{transaction.requestUrl}</p>
-              <p>
-                {transaction.resolvedIp ?? 'IP unavailable'}
-                {transaction.tlsUsed ? ' · TLS' : ' · No TLS'}
-                {transaction.crossHost ? ' · Cross-host redirect' : ''}
-                {transaction.httpsDowngrade ? ' · HTTPS downgrade' : ''}
-              </p>
-              {transaction.redirectLocation ? (
-                <p>
-                  <strong>Redirect:</strong> {transaction.redirectLocation}
-                </p>
-              ) : null}
-              <dl className="header-list">
-                {Object.entries(transaction.responseHeaders).map(
-                  ([name, values]) => (
-                    <div key={name}>
-                      <dt>{name}</dt>
-                      <dd>{Array.isArray(values) ? values.join(', ') : ''}</dd>
-                    </div>
-                  ),
-                )}
-              </dl>
-            </li>
-          ))}
-        </ol>
-      )}
+      <ScoreSummary score={score} loading={scoreLoading} error={scoreError} />
+      <FindingsTable
+        findings={findings}
+        loading={findingsLoading}
+        error={findingsError}
+      />
+      <RedirectChain
+        transactions={transactions}
+        loading={transactionsLoading}
+        error={transactionsError}
+      />
+      <CookieSummary
+        cookies={cookies}
+        loading={cookiesLoading}
+        error={cookiesError}
+      />
+      <TLSSummary
+        certificates={certificates}
+        loading={certificatesLoading}
+        error={certificatesError}
+      />
+      <ToolLimitations />
     </section>
   )
 }

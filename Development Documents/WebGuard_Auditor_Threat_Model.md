@@ -125,12 +125,18 @@ only validated findings may use the existing persistence path.
 Phase 14 certificate observations cross this boundary only through migration
 5's constrained immutable rows and the existing atomic scan-completion
 transaction.
+Phase 15 score and value-free cookie snapshots cross this boundary only through
+migration 6's normalised constrained rows and the same atomic completion
+transaction. Complete cookie values remain absent.
 
 ### TB-06 — Stored data to user-facing output
 
 Previously stored malicious values may later be displayed in the frontend or included in exports and reports.
 
 Output encoding and export sanitisation are required.
+Phase 15 renders score deductions, findings, redirect/header metadata,
+value-free cookie attributes, and TLS fields through React text nodes. Export
+generation remains unimplemented.
 
 ## 5. Assets
 
@@ -460,8 +466,11 @@ target's defence-in-depth configuration; they neither execute browser behavior
 nor prove XSS. Hostile script- and image-like values remain inert in frontend
 tests. Phase 13 CORS metadata is control-stripped, bounded, and never persisted
 as a probe transaction; hostile metadata tests confirm deterministic bounded
-evidence. A production CSP for WebGuard itself and separate Phase 13 human
-review remain pending.
+evidence. Phase 15 extends inert rendering tests to score URLs, finding
+details, redirect/header values, cookie names, and certificate fields, with no
+unsafe HTML insertion. A production CSP for WebGuard itself, Phase 15 human
+review, and hosted evidence remain pending, so TM-007 remains Partially
+Mitigated.
 
 ### TM-008 — Log injection
 
@@ -563,6 +572,11 @@ configured; hosted CI and Phase 12–13 human review were not completed. SR-014
 and SR-019 remain Implemented, and TM-009 is Partially Mitigated rather than
 Mitigated.
 
+Phase 15 persists at most 384 bounded cookie observations containing names and
+security attributes only. Migration 6, the API wire model, and the TypeScript
+model have no cookie-value field. PostgreSQL, API-client, and UI tests confirm
+value exclusion. Human and hosted review remain incomplete.
+
 ### TM-010 — SQL injection
 
 **Scenario**
@@ -597,6 +611,9 @@ Target, scan, transaction, and finding writes use pgx positional parameters,
 constrained identifiers, PostgreSQL integration tests through migration 3, and
 static analysis. Phase 10 finding retrieval and production-rule persistence are
 covered by repository/API tests.
+Phase 15 extends parameterised access to score and value-free cookie snapshot
+writes and retrieval. Migrations through 6 and the target then scan repository
+integration suites passed sequentially in the current session.
 
 ### TM-011 — CSV formula injection
 
@@ -779,7 +796,10 @@ module verification, frontend audit, and Gitleaks checks are present. Final
 Phase 12–13 `govulncheck` passed with no vulnerabilities, superseding the
 earlier Windows sandbox block. Docker Gitleaks found no leaks across six
 commits, although the local executable was unavailable. Container vulnerability
-scanning remains unconfigured, so this threat is not Mitigated.
+scanning remains unconfigured, so this threat is not Mitigated. Phase 15
+baseline `govulncheck` and current npm audit reported zero vulnerabilities.
+Docker images were built for baseline `f5019ed` before Phase 15, but no Phase 15
+image build, container scan, or hosted-CI result is claimed.
 
 ### TM-016 — Insecure AI-generated code
 
@@ -824,9 +844,18 @@ hosted CI was not run and conditional database tests skipped. The user
 explicitly authorised the same-session phase override. Phases 12 and 13 and
 Milestone 5 are complete. Phase 14 adds focused model, transport, redirect,
 rule, service, and conditional repository tests plus AI-assisted review
-SR-026-07. Local non-PostgreSQL checks passed; human review, hosted CI, Docker,
-Gitleaks, and migration 5 execution remain incomplete. Phase 15 is next but not
-assigned.
+SR-026-07. The later baseline session ran migration 5 and PostgreSQL integration
+before committing Phases 12–14 as `f5019ed`; this does not alter the historic
+Phase 14 session's then-unavailable evidence.
+
+Phase 15 adds focused scoring, immutable snapshot, API, atomicity, historical
+unavailability, accessibility, and hostile-rendering tests plus AI-assisted
+review SR-026-08. Full local Go/frontend checks, migrations through 6,
+sequential PostgreSQL integrations, baseline `govulncheck`, and npm audit
+passed. Human review, hosted CI, final combined checks, and a Phase 15 image
+build remain incomplete. Under the user's explicit same-session override,
+Phase 15 is complete at the local implementation boundary and Phase 16 is
+assigned next after a separate verified Phase 15 commit.
 
 ## 8. Security Assumptions
 
@@ -861,6 +890,9 @@ Even after controls are implemented, some risks will remain:
 - Cookie findings are passive metadata signals. Name-based sensitivity and
   scope interpretation require context and do not prove a cookie carries an
   authentication credential or is exploitable.
+- Posture scores are deterministic summaries of observed configuration under a
+  recorded model version. They do not measure total website security, and
+  historical scans without snapshots remain explicitly unavailable.
 
 Residual risks must be documented in reports and release reviews.
 

@@ -52,3 +52,67 @@ export interface Finding {
   references: string[]
   createdAt: string
 }
+
+export const SCORE_CATEGORIES = [
+  { id: 'transport_security', label: 'Transport security' },
+  { id: 'browser_protections', label: 'Browser protections' },
+  { id: 'cookie_security', label: 'Cookie security' },
+  { id: 'cross_origin_security', label: 'Cross-origin security' },
+  { id: 'information_exposure', label: 'Information exposure' },
+  { id: 'tls_configuration', label: 'TLS configuration' },
+] as const
+
+export interface CategoryScore {
+  category: string
+  score: number
+}
+
+export interface ScoreDeduction {
+  rootIssue: string
+  category: string
+  points: number
+  severity: FindingSeverity
+  ruleIds: string[]
+  affectedUrls: string[]
+}
+
+export interface ScanScore {
+  modelVersion: number
+  overallScore: number
+  categoryScores: CategoryScore[]
+  deductions: ScoreDeduction[]
+}
+
+export interface CookieObservation {
+  sequence: number
+  hopSequence: number
+  name: string
+  domain: string
+  path: string
+  secure: boolean
+  httpOnly: boolean
+  sameSite: string
+  partitioned: boolean
+  hostOnly: boolean
+  prefix: string
+}
+
+export interface CertificateObservation {
+  sequence: number
+  sourceUrl: string
+  subject: string
+  issuer: string
+  serialNumber: string
+  notBefore: string | null
+  notAfter: string | null
+  dnsNames: string[]
+  signatureAlgorithm: string
+  publicKeyAlgorithm: string
+  publicKeyBits: number
+  hostnameVerified: boolean
+  chainVerified: boolean
+  selfSigned: boolean
+  verificationStatus: string
+  verificationErrorCategory: string
+  observedAt: string
+}

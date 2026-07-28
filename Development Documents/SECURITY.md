@@ -13,7 +13,9 @@ parser and 13 registered CSP rules. Phase 12 adds a bounded, value-free cookie
 parser and ten registered cookie rules. Phase 13 adds a controlled final-URL
 CORS prober and seven contextual rules, bringing the production registry to 40
 rules. Phase 14 adds bounded TLS leaf-certificate observations and seven rules,
-bringing the registry to 47 rules.
+bringing the registry to 47 rules. Phase 15 adds a deterministic versioned
+100-point posture model, immutable score snapshots, bounded value-free cookie
+snapshots, score/cookie/certificate APIs, and the focused results interface.
 
 Production evaluates HTTPS enforcement/downgrade, HSTS
 presence/syntax/max-age, X-Content-Type-Options, Referrer-Policy,
@@ -28,7 +30,9 @@ cookies. CORS checks cover wildcard origin, attacker-origin reflection,
 credentials, missing `Vary: Origin`, broad methods, broad headers, and
 inconsistent preflight behavior. Multiple enforced and report-only headers are parsed as
 separate policies; the first duplicate directive wins and a diagnostic is
-retained. Findings are retrievable and rendered as text by the frontend.
+retained. Findings, transparent root-deduplicated score deductions, redirect
+data, value-free cookie attributes, and bounded TLS observations are
+retrievable and rendered as text by the frontend.
 Authentication, tenant isolation, rate limiting, and reporting are not
 implemented, so the scanner must remain bound to a trusted local-development
 environment. SR-022 report generation is not implemented.
@@ -113,18 +117,30 @@ was unavailable; Docker Gitleaks passed over six commits with no leaks.
 `WEBGUARD_TEST_DATABASE_URL` was not configured, so conditional PostgreSQL
 tests skipped. Hosted CI was not run, and no commit was created.
 
-Phases 12–14 and Milestone 5 are complete. Phase 15 is next but not assigned.
-Requirements remain Implemented rather than Verified, and linked threats are
-not promoted to Mitigated where review, hosted, deployment, authentication, or
-route-coverage evidence remains incomplete.
+Phase 15 scoring starts at 100, uses 25/15/8/3/0 deductions for
+Critical/High/Medium/Low/Informational root issues, clamps overall and all six
+category scores to 0–100, and records model version 1. Explicit root mappings
+prevent overlapping findings from being penalised twice. Migration 6 stores
+normalised immutable score/category/deduction records and at most 384 bounded
+value-free cookie observations. Completed scans persist them atomically with
+transactions, findings, certificates, and terminal state. Historical scans are
+not rescored and expose score unavailability.
 
-Phase 14 local Go/frontend checks passed, and the final npm audit reported zero
-vulnerabilities after updating transitive `brace-expansion` to 5.0.8. Compose
-configuration and `govulncheck` passed with no vulnerabilities. Docker Desktop
-was unavailable, so migration 5,
-PostgreSQL integration, image builds, Docker Gitleaks, hosted CI, and human
-review remain outstanding. AI-assisted review SR-026-07 found no critical,
-high, or medium defect and is not represented as human review.
+Phase 15 local verification passed full Go tests, vet, formatting, migrations
+through 6, sequential PostgreSQL repository integrations, frontend
+format/lint/typecheck/15 tests/build, baseline
+`govulncheck`, and `npm audit` with zero vulnerabilities. The historic Phase 14
+session lacked migration 5/PostgreSQL evidence; this later session supplied it
+before committing the Phase 12–14 baseline as `f5019ed`. Docker images were
+built for that baseline before Phase 15, not for the Phase 15 tree.
+
+Phase 15 is complete at the local implementation boundary. Hosted CI, human
+security review, and final combined Phase 15 checks remain incomplete.
+Requirements remain Implemented rather than Verified, TM-007 remains Partially
+Mitigated, and the application remains loopback-only. SR-026-08 records the
+AI-assisted review without representing it as human review. Under the user's
+explicit same-session override, Phase 16 is assigned next after a separate
+verified Phase 15 commit.
 
 The full requirements, threat model, and review record are linked from
 [`SECURITY_REQUIREMENTS.md`](SECURITY_REQUIREMENTS.md) and

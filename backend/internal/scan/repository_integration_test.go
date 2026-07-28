@@ -19,6 +19,7 @@ import (
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/database"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/findings"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/rules"
+	"github.com/webguard-auditor/webguard-auditor/backend/internal/scoring"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/target"
 )
 
@@ -39,7 +40,11 @@ func TestScanRepositoryIntegration(t *testing.T) {
 	}
 	defer pool.Close()
 
-	for _, table := range []string{"scans", "http_transactions", "findings", "tls_certificate_observations"} {
+	for _, table := range []string{
+		"scans", "http_transactions", "findings", "tls_certificate_observations",
+		"scan_score_snapshots", "scan_score_category_scores", "scan_score_deductions",
+		"cookie_observations",
+	} {
 		var name pgtype.Text
 		if err := pool.QueryRow(ctx, "SELECT to_regclass($1)::text", "public."+table).Scan(&name); err != nil {
 			t.Fatalf("inspect %s migration: %v", table, err)
@@ -251,6 +256,56 @@ func TestScanRepositoryIntegration(t *testing.T) {
 	); err == nil {
 		t.Fatal("database accepted an invalid finding severity")
 	}
+
+	t.Run("persists immutable score and value-free cookie snapshots", func(t *testing.T) {
+		if _, err := repository.GetScoreSnapshot(ctx, created.PublicID); !errors.Is(err, ErrScoreUnavailable) {
+			t.Fatalf("historical scan score error = %v, want ErrScoreUnavailable", err)
+		}
+		completed, err := repository.Create(ctx, targetItem)
+		if err != nil {
+			t.Fatalf("create completed scan: %v", err)
+		}
+		score := scoring.Calculate(productionFindings)
+		completedOutcome := Outcome{
+			Status: StatusCompleted, FinalURL: finalURL, FinalHTTPStatus: http.StatusOK,
+			ResolvedIP: address, Findings: productionFindings, Score: &score,
+			Cookies: []CookieObservation{{
+				Sequence: 0, HopSequence: 0, Name: "session", Domain: "example.com",
+				Path: "/", Secure: true, HTTPOnly: true, SameSite: "lax",
+				Partitioned: true, HostOnly: false, Prefix: "",
+			}},
+		}
+		if err := repository.Finish(ctx, completed.ID, completedOutcome); err != nil {
+			t.Fatalf("finish completed scan: %v", err)
+		}
+		storedScore, err := repository.GetScoreSnapshot(ctx, completed.PublicID)
+		if err != nil || storedScore.ModelVersion != scoring.ModelVersion ||
+			storedScore.OverallScore != score.OverallScore ||
+			len(storedScore.CategoryScores) != len(scoring.Categories) ||
+			len(storedScore.Deductions) != len(score.Deductions) {
+			t.Fatalf("stored score = %#v, error = %v", storedScore, err)
+		}
+		storedCookies, err := repository.ListCookieObservations(ctx, completed.PublicID)
+		if err != nil || len(storedCookies) != 1 || storedCookies[0].Name != "session" ||
+			storedCookies[0].HostOnly || storedCookies[0].Domain != "example.com" {
+			t.Fatalf("stored cookies = %#v, error = %v", storedCookies, err)
+		}
+		encodedCookies, _ := json.Marshal(storedCookies)
+		if strings.Contains(string(encodedCookies), cookieSentinel) ||
+			strings.Contains(strings.ToLower(string(encodedCookies)), `"value"`) {
+			t.Fatalf("cookie value reached snapshot: %s", encodedCookies)
+		}
+		if _, err := pool.Exec(
+			ctx, `UPDATE scan_score_snapshots SET overall_score = 0 WHERE scan_id = $1`, completed.ID,
+		); err == nil {
+			t.Fatal("score snapshot was mutable")
+		}
+		if _, err := pool.Exec(
+			ctx, `DELETE FROM cookie_observations WHERE scan_id = $1`, completed.ID,
+		); err == nil {
+			t.Fatal("cookie snapshot was deletable")
+		}
+	})
 
 	t.Run("rejects invalid and unknown inputs", func(t *testing.T) {
 		unauthorised := targetItem

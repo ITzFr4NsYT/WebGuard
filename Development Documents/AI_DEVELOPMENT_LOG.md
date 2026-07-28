@@ -1035,3 +1035,75 @@ Phase 14 is complete at the locally verified implementation boundary.
 AI-assisted review SR-026-07 found no critical, high, or medium defect. This
 does not claim human review, hosted CI, Docker image, Gitleaks, or PostgreSQL
 verification. Phase 15 is next but not assigned, and no commit was created.
+
+---
+
+## Phase 15 — Scoring and Results Interface
+
+### Task
+
+Starting from the separately verified Phase 12–14 baseline commit `f5019ed`,
+implement transparent, versioned scoring and the analyst-facing results
+experience without beginning history comparison or reporting.
+
+### AI contribution
+
+Added `internal/scoring` model version 1. It starts overall and category scores
+at 100, applies Critical/High/Medium/Low/Informational deductions of
+25/15/8/3/0, clamps results to 0–100, emits all six planned categories, and
+uses explicit root-issue mappings so overlapping findings are deducted once.
+
+Migration 6 adds normalised immutable score snapshots, category scores,
+deductions, associated rule IDs and affected URLs, plus bounded value-free
+cookie observations. Completed scans atomically persist these records with
+transactions, findings, TLS observations, and terminal state. Existing scans
+remain valid and return score unavailable rather than being rescored.
+
+Added score, cookie, and certificate GET resources with sanitised errors.
+Refactored the React results view into focused score, findings/filter/detail,
+redirect, cookie, TLS, and limitations components. All target-controlled values
+remain React text; cookie values are absent from persistence, API types, and
+display.
+
+### Human verification
+
+No Phase 15 human security review is claimed. SR-026-08 is an AI-assisted
+implementation review and evidence record. Hosted CI and final combined Phase
+15 checks are also pending, so linked controls remain Implemented rather than
+Verified and TM-007 remains Partially Mitigated.
+
+### Problems identified and corrections
+
+- The historic Phase 14 session correctly recorded migration 5 and PostgreSQL
+  integration as unavailable then. In this later session, migration 5 and the
+  PostgreSQL integrations passed before the Phase 12–14 baseline was committed
+  as `f5019ed`; both facts are retained without rewriting the historic record.
+- Docker images were built successfully for baseline `f5019ed` before Phase 15.
+  No Phase 15 image build is claimed.
+- Historical scans have no score snapshot. The API and UI report this
+  explicitly and never apply the current scoring model retroactively.
+
+### Tests and evidence
+
+- Full Go tests, `go vet ./...`, and clean Go formatting passed.
+- Migration 6 applied, and the target then scan PostgreSQL repository
+  integration suites passed sequentially through all six migrations.
+- Scoring tests cover model version, severity deductions, six-category order,
+  clamping, category mapping, and explicit root deduplication.
+- Repository/API/service tests cover immutable normalised snapshots,
+  value-free cookie observations, historical score unavailability, sanitised
+  output, and atomic rollback.
+- Frontend format, lint, typecheck, 15/15 tests, and production build passed.
+  Tests cover filters, detail selection, error/empty/unavailable states,
+  keyboard operation, score explanation, hostile markup, and cookie-value
+  exclusion.
+- Baseline `govulncheck` and current `npm audit` reported zero vulnerabilities.
+- Hosted CI, human review, and final combined Phase 15 checks were not
+  completed.
+
+### Completion and transition
+
+Phase 15 is complete at the local implementation boundary. The user explicitly
+overrides the normal new-session rule and assigns Phase 16 next in this same
+session, after a separate verified Phase 15 commit. This documentation task did
+not create that commit.

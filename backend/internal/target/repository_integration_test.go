@@ -37,14 +37,14 @@ func TestPhase2Database(t *testing.T) {
 			t.Fatalf("roll back migration: %v", err)
 		}
 
-		var certificateTable pgtype.Text
-		if err := pool.QueryRow(ctx, "SELECT to_regclass('public.tls_certificate_observations')::text").Scan(&certificateTable); err != nil {
+		var scoreTable pgtype.Text
+		if err := pool.QueryRow(ctx, "SELECT to_regclass('public.scan_score_snapshots')::text").Scan(&scoreTable); err != nil {
 			t.Fatalf("inspect rolled-back schema: %v", err)
 		}
-		if certificateTable.Valid {
-			t.Fatal("TLS certificate observations table still exists after rolling back migration 5")
+		if scoreTable.Valid {
+			t.Fatal("score snapshots table still exists after rolling back migration 6")
 		}
-		for _, table := range []string{"targets", "scans", "findings"} {
+		for _, table := range []string{"targets", "scans", "findings", "tls_certificate_observations"} {
 			var retainedTable pgtype.Text
 			if err := pool.QueryRow(
 				ctx,
@@ -54,7 +54,7 @@ func TestPhase2Database(t *testing.T) {
 				t.Fatalf("inspect retained %s schema: %v", table, err)
 			}
 			if !retainedTable.Valid {
-				t.Fatalf("rolling back migration 5 unexpectedly removed %s", table)
+				t.Fatalf("rolling back migration 6 unexpectedly removed %s", table)
 			}
 		}
 

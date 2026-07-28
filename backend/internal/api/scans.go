@@ -8,8 +8,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/webguard-auditor/webguard-auditor/backend/internal/certificate"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/findings"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/scan"
+	"github.com/webguard-auditor/webguard-auditor/backend/internal/scoring"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/target"
 )
 
@@ -18,6 +20,9 @@ type scanStore interface {
 	ListByTargetPublicID(context.Context, uuid.UUID) ([]scan.Scan, error)
 	ListTransactions(context.Context, uuid.UUID) ([]scan.HTTPTransaction, error)
 	ListFindings(context.Context, uuid.UUID) ([]findings.Finding, error)
+	GetScoreSnapshot(context.Context, uuid.UUID) (scoring.Result, error)
+	ListCookieObservations(context.Context, uuid.UUID) ([]scan.CookieObservation, error)
+	ListCertificateObservations(context.Context, uuid.UUID) ([]certificate.Observation, error)
 }
 
 type scanRunner interface {
@@ -89,6 +94,69 @@ type findingResponse struct {
 
 type findingListResponse struct {
 	Findings []findingResponse `json:"findings"`
+}
+
+type scoreCategoryResponse struct {
+	Category scoring.Category `json:"category"`
+	Score    int              `json:"score"`
+}
+
+type scoreDeductionResponse struct {
+	RootIssue    string            `json:"root_issue"`
+	Category     scoring.Category  `json:"category"`
+	Points       int               `json:"points"`
+	Severity     findings.Severity `json:"severity"`
+	RuleIDs      []string          `json:"rule_ids"`
+	AffectedURLs []string          `json:"affected_urls"`
+}
+
+type scoreResponse struct {
+	ModelVersion   int                      `json:"model_version"`
+	OverallScore   int                      `json:"overall_score"`
+	CategoryScores []scoreCategoryResponse  `json:"category_scores"`
+	Deductions     []scoreDeductionResponse `json:"deductions"`
+}
+
+type cookieResponse struct {
+	Sequence    int    `json:"sequence"`
+	HopSequence int    `json:"hop_sequence"`
+	Name        string `json:"name"`
+	Domain      string `json:"domain"`
+	Path        string `json:"path"`
+	Secure      bool   `json:"secure"`
+	HTTPOnly    bool   `json:"http_only"`
+	SameSite    string `json:"same_site"`
+	Partitioned bool   `json:"partitioned"`
+	HostOnly    bool   `json:"host_only"`
+	Prefix      string `json:"prefix"`
+}
+
+type cookieListResponse struct {
+	Cookies []cookieResponse `json:"cookies"`
+}
+
+type certificateResponse struct {
+	Sequence                  int                            `json:"sequence"`
+	SourceURL                 string                         `json:"source_url"`
+	Subject                   string                         `json:"subject"`
+	Issuer                    string                         `json:"issuer"`
+	SerialNumber              string                         `json:"serial_number"`
+	NotBefore                 *time.Time                     `json:"not_before"`
+	NotAfter                  *time.Time                     `json:"not_after"`
+	DNSNames                  []string                       `json:"dns_names"`
+	SignatureAlgorithm        string                         `json:"signature_algorithm"`
+	PublicKeyAlgorithm        string                         `json:"public_key_algorithm"`
+	PublicKeyBits             int                            `json:"public_key_bits"`
+	HostnameVerified          bool                           `json:"hostname_verified"`
+	ChainVerified             bool                           `json:"chain_verified"`
+	SelfSigned                bool                           `json:"self_signed"`
+	VerificationStatus        certificate.VerificationStatus `json:"verification_status"`
+	VerificationErrorCategory certificate.ErrorCategory      `json:"verification_error_category"`
+	ObservedAt                time.Time                      `json:"observed_at"`
+}
+
+type certificateListResponse struct {
+	Certificates []certificateResponse `json:"certificates"`
 }
 
 func NewScanHandler(store scanStore, runner scanRunner, logger *slog.Logger) *ScanHandler {
@@ -212,6 +280,104 @@ func (handler *ScanHandler) Findings(w http.ResponseWriter, request *http.Reques
 	writeJSON(w, http.StatusOK, findingListResponse{Findings: response})
 }
 
+func (handler *ScanHandler) Score(w http.ResponseWriter, request *http.Request) {
+	scanID, ok := parseUUIDPath(w, request, "scanId", "INVALID_SCAN_ID", "Scan identifier is invalid")
+	if !ok {
+		return
+	}
+	result, err := handler.store.GetScoreSnapshot(request.Context(), scanID)
+	if err != nil {
+		handler.writeScanError(w, request, err)
+		return
+	}
+	response := scoreResponse{
+		ModelVersion: result.ModelVersion, OverallScore: result.OverallScore,
+		CategoryScores: make([]scoreCategoryResponse, 0, len(result.CategoryScores)),
+		Deductions:     make([]scoreDeductionResponse, 0, len(result.Deductions)),
+	}
+	for _, category := range result.CategoryScores {
+		response.CategoryScores = append(response.CategoryScores, scoreCategoryResponse(category))
+	}
+	for _, deduction := range result.Deductions {
+		ruleIDs := append([]string(nil), deduction.RuleIDs...)
+		if ruleIDs == nil {
+			ruleIDs = []string{}
+		}
+		affectedURLs := append([]string(nil), deduction.AffectedURLs...)
+		if affectedURLs == nil {
+			affectedURLs = []string{}
+		}
+		response.Deductions = append(response.Deductions, scoreDeductionResponse{
+			RootIssue: deduction.RootIssue, Category: deduction.Category,
+			Points: deduction.Points, Severity: deduction.Severity,
+			RuleIDs: ruleIDs, AffectedURLs: affectedURLs,
+		})
+	}
+	writeJSON(w, http.StatusOK, response)
+}
+
+func (handler *ScanHandler) Cookies(w http.ResponseWriter, request *http.Request) {
+	scanID, ok := parseUUIDPath(w, request, "scanId", "INVALID_SCAN_ID", "Scan identifier is invalid")
+	if !ok {
+		return
+	}
+	results, err := handler.store.ListCookieObservations(request.Context(), scanID)
+	if err != nil {
+		handler.writeScanError(w, request, err)
+		return
+	}
+	response := make([]cookieResponse, 0, len(results))
+	for _, item := range results {
+		response = append(response, cookieResponse{
+			Sequence: item.Sequence, HopSequence: item.HopSequence, Name: item.Name,
+			Domain: item.Domain, Path: item.Path, Secure: item.Secure, HTTPOnly: item.HTTPOnly,
+			SameSite: item.SameSite, Partitioned: item.Partitioned,
+			HostOnly: item.HostOnly, Prefix: item.Prefix,
+		})
+	}
+	writeJSON(w, http.StatusOK, cookieListResponse{Cookies: response})
+}
+
+func (handler *ScanHandler) Certificates(w http.ResponseWriter, request *http.Request) {
+	scanID, ok := parseUUIDPath(w, request, "scanId", "INVALID_SCAN_ID", "Scan identifier is invalid")
+	if !ok {
+		return
+	}
+	results, err := handler.store.ListCertificateObservations(request.Context(), scanID)
+	if err != nil {
+		handler.writeScanError(w, request, err)
+		return
+	}
+	response := make([]certificateResponse, 0, len(results))
+	for _, item := range results {
+		var notBefore, notAfter *time.Time
+		if !item.NotBefore.IsZero() {
+			value := item.NotBefore
+			notBefore = &value
+		}
+		if !item.NotAfter.IsZero() {
+			value := item.NotAfter
+			notAfter = &value
+		}
+		dnsNames := append([]string(nil), item.DNSNames...)
+		if dnsNames == nil {
+			dnsNames = []string{}
+		}
+		response = append(response, certificateResponse{
+			Sequence: item.Sequence, SourceURL: item.SourceURL, Subject: item.Subject,
+			Issuer: item.Issuer, SerialNumber: item.SerialNumber,
+			NotBefore: notBefore, NotAfter: notAfter, DNSNames: dnsNames,
+			SignatureAlgorithm: item.SignatureAlgorithm,
+			PublicKeyAlgorithm: item.PublicKeyAlgorithm, PublicKeyBits: item.PublicKeyBits,
+			HostnameVerified: item.HostnameVerified, ChainVerified: item.ChainVerified,
+			SelfSigned: item.SelfSigned, VerificationStatus: item.VerificationStatus,
+			VerificationErrorCategory: item.VerificationErrorCategory,
+			ObservedAt:                item.ObservedAt,
+		})
+	}
+	writeJSON(w, http.StatusOK, certificateListResponse{Certificates: response})
+}
+
 func (handler *ScanHandler) writeScanError(w http.ResponseWriter, request *http.Request, err error) {
 	switch {
 	case errors.Is(err, scan.ErrInvalid):
@@ -222,6 +388,8 @@ func (handler *ScanHandler) writeScanError(w http.ResponseWriter, request *http.
 		writeError(w, request, http.StatusServiceUnavailable, "SCAN_UNAVAILABLE", "Scan capacity is currently unavailable")
 	case errors.Is(err, scan.ErrNotFound):
 		writeError(w, request, http.StatusNotFound, "SCAN_NOT_FOUND", "Scan was not found")
+	case errors.Is(err, scan.ErrScoreUnavailable):
+		writeError(w, request, http.StatusNotFound, "SCORE_UNAVAILABLE", "A score is not available for this scan")
 	case errors.Is(err, target.ErrNotFound):
 		writeError(w, request, http.StatusNotFound, "TARGET_NOT_FOUND", "Target was not found")
 	default:

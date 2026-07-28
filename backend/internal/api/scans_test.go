@@ -15,8 +15,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/webguard-auditor/webguard-auditor/backend/internal/certificate"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/findings"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/scan"
+	"github.com/webguard-auditor/webguard-auditor/backend/internal/scoring"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/target"
 )
 
@@ -25,6 +27,9 @@ type apiScanStoreStub struct {
 	list         func(context.Context, uuid.UUID) ([]scan.Scan, error)
 	transactions func(context.Context, uuid.UUID) ([]scan.HTTPTransaction, error)
 	findings     func(context.Context, uuid.UUID) ([]findings.Finding, error)
+	score        func(context.Context, uuid.UUID) (scoring.Result, error)
+	cookies      func(context.Context, uuid.UUID) ([]scan.CookieObservation, error)
+	certificates func(context.Context, uuid.UUID) ([]certificate.Observation, error)
 }
 
 func (stub apiScanStoreStub) GetByPublicID(ctx context.Context, id uuid.UUID) (scan.Scan, error) {
@@ -41,6 +46,18 @@ func (stub apiScanStoreStub) ListTransactions(ctx context.Context, id uuid.UUID)
 
 func (stub apiScanStoreStub) ListFindings(ctx context.Context, id uuid.UUID) ([]findings.Finding, error) {
 	return stub.findings(ctx, id)
+}
+
+func (stub apiScanStoreStub) GetScoreSnapshot(ctx context.Context, id uuid.UUID) (scoring.Result, error) {
+	return stub.score(ctx, id)
+}
+
+func (stub apiScanStoreStub) ListCookieObservations(ctx context.Context, id uuid.UUID) ([]scan.CookieObservation, error) {
+	return stub.cookies(ctx, id)
+}
+
+func (stub apiScanStoreStub) ListCertificateObservations(ctx context.Context, id uuid.UUID) ([]certificate.Observation, error) {
+	return stub.certificates(ctx, id)
 }
 
 type apiScanRunnerFunc func(context.Context, uuid.UUID) (scan.Scan, error)
@@ -395,6 +412,74 @@ func TestScanEmptyListsEncodeAsArrays(t *testing.T) {
 	}
 }
 
+func TestScoreCookieAndCertificateAPIs(t *testing.T) {
+	scanID := uuid.New()
+	store := defaultAPIScanStore()
+	store.score = func(_ context.Context, id uuid.UUID) (scoring.Result, error) {
+		if id != scanID {
+			t.Fatalf("score id = %s", id)
+		}
+		return scoring.Result{
+			ModelVersion: 1, OverallScore: 85,
+			CategoryScores: []scoring.CategoryScore{{Category: scoring.TransportSecurity, Score: 85}},
+			Deductions: []scoring.Deduction{{
+				RootIssue: "transport.hsts", Category: scoring.TransportSecurity,
+				Points: 15, Severity: findings.SeverityHigh,
+				RuleIDs:      []string{"headers.hsts_presence"},
+				AffectedURLs: []string{"https://example.com/\"><script>alert(1)</script>"},
+			}},
+		}, nil
+	}
+	store.cookies = func(context.Context, uuid.UUID) ([]scan.CookieObservation, error) {
+		return []scan.CookieObservation{{
+			Sequence: 0, HopSequence: 1, Name: `hostile"><script>`,
+			Secure: true, HTTPOnly: true, SameSite: "lax", HostOnly: true, Prefix: "",
+		}}, nil
+	}
+	store.certificates = func(context.Context, uuid.UUID) ([]certificate.Observation, error) {
+		return []certificate.Observation{{
+			Sequence: 1, SourceURL: "https://example.com/", Subject: `<script>alert(1)</script>`,
+			DNSNames: []string{"example.com"}, VerificationStatus: certificate.StatusVerified,
+			ObservedAt: time.Now().UTC(),
+		}}, nil
+	}
+	router := testScanRouter(store, defaultAPIScanRunner(), io.Discard)
+
+	scoreRecorder := serve(router, http.MethodGet, "/api/v1/scans/"+scanID.String()+"/score")
+	if scoreRecorder.Code != http.StatusOK {
+		t.Fatalf("score status = %d, body = %s", scoreRecorder.Code, scoreRecorder.Body.String())
+	}
+	if strings.Contains(scoreRecorder.Body.String(), "<script>") ||
+		!strings.Contains(scoreRecorder.Body.String(), `"model_version":1`) {
+		t.Fatalf("unsafe or incorrect score JSON = %s", scoreRecorder.Body.String())
+	}
+
+	cookieRecorder := serve(router, http.MethodGet, "/api/v1/scans/"+scanID.String()+"/cookies")
+	if cookieRecorder.Code != http.StatusOK || strings.Contains(strings.ToLower(cookieRecorder.Body.String()), `"value"`) ||
+		strings.Contains(cookieRecorder.Body.String(), "<script>") {
+		t.Fatalf("unsafe cookie JSON = %s", cookieRecorder.Body.String())
+	}
+	var cookies cookieListResponse
+	decodeResponse(t, cookieRecorder, &cookies)
+	if len(cookies.Cookies) != 1 || cookies.Cookies[0].HopSequence != 1 {
+		t.Fatalf("cookies = %#v", cookies)
+	}
+
+	certificateRecorder := serve(router, http.MethodGet, "/api/v1/scans/"+scanID.String()+"/certificates")
+	if certificateRecorder.Code != http.StatusOK ||
+		strings.Contains(certificateRecorder.Body.String(), "<script>") {
+		t.Fatalf("unsafe certificate JSON = %s", certificateRecorder.Body.String())
+	}
+}
+
+func TestScoreAPIUnavailableForHistoricalScan(t *testing.T) {
+	router := testScanRouter(defaultAPIScanStore(), defaultAPIScanRunner(), io.Discard)
+	response := serve(router, http.MethodGet, "/api/v1/scans/"+uuid.NewString()+"/score")
+	if response.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
+	}
+}
+
 func defaultAPIScanStore() apiScanStoreStub {
 	return apiScanStoreStub{
 		get: func(_ context.Context, id uuid.UUID) (scan.Scan, error) {
@@ -408,6 +493,15 @@ func defaultAPIScanStore() apiScanStoreStub {
 		},
 		findings: func(context.Context, uuid.UUID) ([]findings.Finding, error) {
 			return []findings.Finding{}, nil
+		},
+		score: func(context.Context, uuid.UUID) (scoring.Result, error) {
+			return scoring.Result{}, scan.ErrScoreUnavailable
+		},
+		cookies: func(context.Context, uuid.UUID) ([]scan.CookieObservation, error) {
+			return []scan.CookieObservation{}, nil
+		},
+		certificates: func(context.Context, uuid.UUID) ([]certificate.Observation, error) {
+			return []certificate.Observation{}, nil
 		},
 	}
 }

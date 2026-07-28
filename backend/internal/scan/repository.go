@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/certificate"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/findings"
+	"github.com/webguard-auditor/webguard-auditor/backend/internal/scoring"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/target"
 )
 
@@ -190,6 +191,76 @@ func (repository *Repository) Finish(ctx context.Context, scanID int64, outcome 
 			finding.Remediation, references,
 		); err != nil {
 			return fmt.Errorf("persist finding: %w", err)
+		}
+	}
+
+	for _, observation := range outcome.Cookies {
+		const insertCookie = `
+			INSERT INTO cookie_observations (
+				scan_id, sequence, hop_sequence, name, domain, path, secure,
+				http_only, same_site, partitioned, host_only, prefix
+			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`
+		if _, err := tx.Exec(
+			ctx, insertCookie, scanID, observation.Sequence, observation.HopSequence,
+			observation.Name, observation.Domain, observation.Path, observation.Secure,
+			observation.HTTPOnly, observation.SameSite, observation.Partitioned,
+			observation.HostOnly, observation.Prefix,
+		); err != nil {
+			return fmt.Errorf("persist cookie observation: %w", err)
+		}
+	}
+
+	if outcome.Score != nil {
+		const insertSnapshot = `
+			INSERT INTO scan_score_snapshots (scan_id, model_version, overall_score)
+			VALUES ($1, $2, $3) RETURNING id`
+		var snapshotID int64
+		if err := tx.QueryRow(
+			ctx, insertSnapshot, scanID, outcome.Score.ModelVersion, outcome.Score.OverallScore,
+		).Scan(&snapshotID); err != nil {
+			return fmt.Errorf("persist score snapshot: %w", err)
+		}
+		for _, category := range outcome.Score.CategoryScores {
+			if _, err := tx.Exec(
+				ctx,
+				`INSERT INTO scan_score_category_scores (snapshot_id, category, score) VALUES ($1, $2, $3)`,
+				snapshotID, category.Category, category.Score,
+			); err != nil {
+				return fmt.Errorf("persist score category: %w", err)
+			}
+		}
+		for sequence, deduction := range outcome.Score.Deductions {
+			var deductionID int64
+			if err := tx.QueryRow(
+				ctx,
+				`INSERT INTO scan_score_deductions
+					(snapshot_id, sequence, root_issue, category, points, severity)
+				 VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+				snapshotID, sequence, deduction.RootIssue, deduction.Category,
+				deduction.Points, deduction.Severity,
+			).Scan(&deductionID); err != nil {
+				return fmt.Errorf("persist score deduction: %w", err)
+			}
+			for index, ruleID := range deduction.RuleIDs {
+				if _, err := tx.Exec(
+					ctx,
+					`INSERT INTO scan_score_deduction_rule_ids (deduction_id, sequence, rule_id)
+					 VALUES ($1, $2, $3)`,
+					deductionID, index, ruleID,
+				); err != nil {
+					return fmt.Errorf("persist score deduction rule: %w", err)
+				}
+			}
+			for index, affectedURL := range deduction.AffectedURLs {
+				if _, err := tx.Exec(
+					ctx,
+					`INSERT INTO scan_score_deduction_urls (deduction_id, sequence, affected_url)
+					 VALUES ($1, $2, $3)`,
+					deductionID, index, affectedURL,
+				); err != nil {
+					return fmt.Errorf("persist score deduction URL: %w", err)
+				}
+			}
 		}
 	}
 
@@ -512,6 +583,181 @@ func (repository *Repository) ListFindings(ctx context.Context, scanPublicID uui
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("list findings: %w", err)
+	}
+	return results, nil
+}
+
+func (repository *Repository) GetScoreSnapshot(
+	ctx context.Context,
+	scanPublicID uuid.UUID,
+) (scoring.Result, error) {
+	if scanPublicID == uuid.Nil {
+		return scoring.Result{}, ErrInvalid
+	}
+	const snapshotQuery = `
+		SELECT snapshot.id, snapshot.model_version, snapshot.overall_score
+		FROM scan_score_snapshots snapshot
+		JOIN scans scan ON scan.id = snapshot.scan_id
+		WHERE scan.public_id = $1`
+	var snapshotID int64
+	var result scoring.Result
+	if err := repository.pool.QueryRow(ctx, snapshotQuery, scanPublicID.String()).Scan(
+		&snapshotID, &result.ModelVersion, &result.OverallScore,
+	); errors.Is(err, pgx.ErrNoRows) {
+		if _, scanErr := repository.GetByPublicID(ctx, scanPublicID); scanErr != nil {
+			return scoring.Result{}, scanErr
+		}
+		return scoring.Result{}, ErrScoreUnavailable
+	} else if err != nil {
+		return scoring.Result{}, fmt.Errorf("retrieve score snapshot: %w", err)
+	}
+
+	const categoriesQuery = `
+		SELECT category, score
+		FROM scan_score_category_scores
+		WHERE snapshot_id = $1
+		ORDER BY CASE category
+			WHEN 'transport_security' THEN 1
+			WHEN 'browser_protections' THEN 2
+			WHEN 'cookie_security' THEN 3
+			WHEN 'cross_origin_security' THEN 4
+			WHEN 'information_exposure' THEN 5
+			WHEN 'tls_configuration' THEN 6
+		END`
+	rows, err := repository.pool.Query(ctx, categoriesQuery, snapshotID)
+	if err != nil {
+		return scoring.Result{}, fmt.Errorf("list score categories: %w", err)
+	}
+	for rows.Next() {
+		var item scoring.CategoryScore
+		if err := rows.Scan(&item.Category, &item.Score); err != nil {
+			rows.Close()
+			return scoring.Result{}, fmt.Errorf("scan score category: %w", err)
+		}
+		result.CategoryScores = append(result.CategoryScores, item)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return scoring.Result{}, fmt.Errorf("list score categories: %w", err)
+	}
+	rows.Close()
+
+	const deductionsQuery = `
+		SELECT id, root_issue, category, points, severity
+		FROM scan_score_deductions
+		WHERE snapshot_id = $1
+		ORDER BY sequence, id`
+	rows, err = repository.pool.Query(ctx, deductionsQuery, snapshotID)
+	if err != nil {
+		return scoring.Result{}, fmt.Errorf("list score deductions: %w", err)
+	}
+	type storedDeduction struct {
+		id   int64
+		item scoring.Deduction
+	}
+	stored := make([]storedDeduction, 0)
+	for rows.Next() {
+		var current storedDeduction
+		if err := rows.Scan(
+			&current.id, &current.item.RootIssue, &current.item.Category,
+			&current.item.Points, &current.item.Severity,
+		); err != nil {
+			rows.Close()
+			return scoring.Result{}, fmt.Errorf("scan score deduction: %w", err)
+		}
+		stored = append(stored, current)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return scoring.Result{}, fmt.Errorf("list score deductions: %w", err)
+	}
+	rows.Close()
+	for _, current := range stored {
+		current.item.RuleIDs, err = repository.listDeductionStrings(
+			ctx, `SELECT rule_id FROM scan_score_deduction_rule_ids WHERE deduction_id = $1 ORDER BY sequence`,
+			current.id,
+		)
+		if err != nil {
+			return scoring.Result{}, fmt.Errorf("list score deduction rules: %w", err)
+		}
+		current.item.AffectedURLs, err = repository.listDeductionStrings(
+			ctx, `SELECT affected_url FROM scan_score_deduction_urls WHERE deduction_id = $1 ORDER BY sequence`,
+			current.id,
+		)
+		if err != nil {
+			return scoring.Result{}, fmt.Errorf("list score deduction URLs: %w", err)
+		}
+		result.Deductions = append(result.Deductions, current.item)
+	}
+	if result.CategoryScores == nil {
+		result.CategoryScores = []scoring.CategoryScore{}
+	}
+	if result.Deductions == nil {
+		result.Deductions = []scoring.Deduction{}
+	}
+	return result, nil
+}
+
+func (repository *Repository) listDeductionStrings(
+	ctx context.Context,
+	query string,
+	deductionID int64,
+) ([]string, error) {
+	rows, err := repository.pool.Query(ctx, query, deductionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := make([]string, 0)
+	for rows.Next() {
+		var value string
+		if err := rows.Scan(&value); err != nil {
+			return nil, err
+		}
+		result = append(result, value)
+	}
+	return result, rows.Err()
+}
+
+func (repository *Repository) ListCookieObservations(
+	ctx context.Context,
+	scanPublicID uuid.UUID,
+) ([]CookieObservation, error) {
+	if scanPublicID == uuid.Nil {
+		return nil, ErrInvalid
+	}
+	const query = `
+		SELECT cookie.sequence, cookie.hop_sequence, cookie.name, cookie.domain,
+			cookie.path, cookie.secure, cookie.http_only, cookie.same_site,
+			cookie.partitioned, cookie.host_only, cookie.prefix
+		FROM cookie_observations cookie
+		JOIN scans scan ON scan.id = cookie.scan_id
+		WHERE scan.public_id = $1
+		ORDER BY cookie.sequence, cookie.id`
+	rows, err := repository.pool.Query(ctx, query, scanPublicID.String())
+	if err != nil {
+		return nil, fmt.Errorf("list cookie observations: %w", err)
+	}
+	defer rows.Close()
+	results := make([]CookieObservation, 0)
+	for rows.Next() {
+		var item CookieObservation
+		if err := rows.Scan(
+			&item.Sequence, &item.HopSequence, &item.Name, &item.Domain, &item.Path,
+			&item.Secure, &item.HTTPOnly, &item.SameSite, &item.Partitioned,
+			&item.HostOnly, &item.Prefix,
+		); err != nil {
+			return nil, fmt.Errorf("scan cookie observation: %w", err)
+		}
+		results = append(results, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list cookie observations: %w", err)
+	}
+	if len(results) == 0 {
+		if _, err := repository.GetByPublicID(ctx, scanPublicID); err != nil {
+			return nil, err
+		}
 	}
 	return results, nil
 }

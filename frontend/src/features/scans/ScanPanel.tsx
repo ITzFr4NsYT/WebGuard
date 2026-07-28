@@ -2,12 +2,22 @@ import { useEffect, useState } from 'react'
 import {
   APIError,
   getScan,
+  getScanScore,
+  listScanCertificates,
+  listScanCookies,
   listScanFindings,
   listScans,
   listScanTransactions,
   startScan,
 } from '../../api/client'
-import type { Finding, HTTPTransaction, Scan } from '../../types/scan'
+import type {
+  CertificateObservation,
+  CookieObservation,
+  Finding,
+  HTTPTransaction,
+  Scan,
+  ScanScore,
+} from '../../types/scan'
 import type { Target } from '../../types/target'
 import { ScanResults } from './ScanResults'
 
@@ -21,12 +31,18 @@ export function ScanPanel({ targets }: ScanPanelProps) {
   const [selectedScan, setSelectedScan] = useState<Scan | null>(null)
   const [transactions, setTransactions] = useState<HTTPTransaction[]>([])
   const [findings, setFindings] = useState<Finding[]>([])
+  const [score, setScore] = useState<ScanScore | null>(null)
+  const [cookies, setCookies] = useState<CookieObservation[]>([])
+  const [certificates, setCertificates] = useState<CertificateObservation[]>([])
   const [loadingScans, setLoadingScans] = useState(false)
   const [loadingResults, setLoadingResults] = useState(false)
-  const [loadingFindings, setLoadingFindings] = useState(false)
   const [starting, setStarting] = useState(false)
   const [error, setError] = useState('')
+  const [transactionsError, setTransactionsError] = useState('')
   const [findingsError, setFindingsError] = useState('')
+  const [scoreError, setScoreError] = useState('')
+  const [cookiesError, setCookiesError] = useState('')
+  const [certificatesError, setCertificatesError] = useState('')
   const targetId = targets.some(
     (target) => target.publicId === selectedTargetId,
   )
@@ -59,30 +75,52 @@ export function ScanPanel({ targets }: ScanPanelProps) {
     setSelectedScan(null)
     setTransactions([])
     setFindings([])
+    setScore(null)
+    setCookies([])
+    setCertificates([])
     setScans([])
     setError('')
+    setTransactionsError('')
     setFindingsError('')
+    setScoreError('')
+    setCookiesError('')
+    setCertificatesError('')
     setLoadingScans(true)
   }
 
   async function loadResults(scanId: string) {
     setLoadingResults(true)
-    setLoadingFindings(true)
     setError('')
+    setTransactionsError('')
     setFindingsError('')
+    setScoreError('')
+    setCookiesError('')
+    setCertificatesError('')
     setTransactions([])
     setFindings([])
+    setScore(null)
+    setCookies([])
+    setCertificates([])
     try {
       const scan = await getScan(scanId)
       setSelectedScan(scan)
-      const [transactionsResult, findingsResult] = await Promise.allSettled([
+      const [
+        transactionsResult,
+        findingsResult,
+        scoreResult,
+        cookiesResult,
+        certificatesResult,
+      ] = await Promise.allSettled([
         listScanTransactions(scanId),
         listScanFindings(scanId),
+        getScanScore(scanId),
+        listScanCookies(scanId),
+        listScanCertificates(scanId),
       ])
       if (transactionsResult.status === 'fulfilled') {
         setTransactions(transactionsResult.value)
       } else {
-        setError(
+        setTransactionsError(
           errorMessage(
             transactionsResult.reason,
             'HTTP transactions could not be loaded',
@@ -96,11 +134,37 @@ export function ScanPanel({ targets }: ScanPanelProps) {
           errorMessage(findingsResult.reason, 'Findings could not be loaded'),
         )
       }
+      if (scoreResult.status === 'fulfilled') {
+        setScore(scoreResult.value)
+      } else {
+        setScoreError(
+          errorMessage(scoreResult.reason, 'Score could not be loaded'),
+        )
+      }
+      if (cookiesResult.status === 'fulfilled') {
+        setCookies(cookiesResult.value)
+      } else {
+        setCookiesError(
+          errorMessage(
+            cookiesResult.reason,
+            'Cookie summary could not be loaded',
+          ),
+        )
+      }
+      if (certificatesResult.status === 'fulfilled') {
+        setCertificates(certificatesResult.value)
+      } else {
+        setCertificatesError(
+          errorMessage(
+            certificatesResult.reason,
+            'TLS summary could not be loaded',
+          ),
+        )
+      }
     } catch (requestError) {
       setError(errorMessage(requestError, 'Scan results could not be loaded'))
     } finally {
       setLoadingResults(false)
-      setLoadingFindings(false)
     }
   }
 
@@ -197,9 +261,19 @@ export function ScanPanel({ targets }: ScanPanelProps) {
             scan={selectedScan}
             transactions={transactions}
             findings={findings}
-            loading={loadingResults}
-            findingsLoading={loadingFindings}
+            score={score}
+            cookies={cookies}
+            certificates={certificates}
+            transactionsLoading={loadingResults}
+            findingsLoading={loadingResults}
+            scoreLoading={loadingResults}
+            cookiesLoading={loadingResults}
+            certificatesLoading={loadingResults}
+            transactionsError={transactionsError}
             findingsError={findingsError}
+            scoreError={scoreError}
+            cookiesError={cookiesError}
+            certificatesError={certificatesError}
           />
         ) : (
           <p className="empty-state scan-results-empty">

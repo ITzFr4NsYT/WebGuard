@@ -338,8 +338,13 @@ func TestServiceCarriesCookieObservationsOnlyIntoRuleContext(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal outcome: %v", err)
 	}
-	if strings.Contains(string(encoded), sentinel) || strings.Contains(string(encoded), `"Cookies"`) {
-		t.Fatalf("cookie data reached persisted outcome: %s", encoded)
+	if strings.Contains(string(encoded), sentinel) {
+		t.Fatalf("cookie value reached persisted outcome: %s", encoded)
+	}
+	if len(outcome.Cookies) != 1 || outcome.Cookies[0].Name != "session" ||
+		!outcome.Cookies[0].Secure || !outcome.Cookies[0].HTTPOnly ||
+		!outcome.Cookies[0].HostOnly || outcome.Score == nil {
+		t.Fatalf("bounded cookie metadata or score missing: %#v / %#v", outcome.Cookies, outcome.Score)
 	}
 	if outcome.Transactions[0].ResponseHeaders.Get("Set-Cookie") != "[REDACTED]" {
 		t.Fatalf("persisted Set-Cookie = %#v", outcome.Transactions[0].ResponseHeaders)

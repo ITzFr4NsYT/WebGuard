@@ -266,6 +266,19 @@ describe('App', () => {
             new Response(JSON.stringify({ findings }), { status: 200 }),
           )
         }
+        if (path.endsWith('/score')) {
+          return Promise.resolve(new Response('{}', { status: 404 }))
+        }
+        if (path.endsWith('/cookies')) {
+          return Promise.resolve(
+            new Response(JSON.stringify({ cookies: [] }), { status: 200 }),
+          )
+        }
+        if (path.endsWith('/certificates')) {
+          return Promise.resolve(
+            new Response(JSON.stringify({ certificates: [] }), { status: 200 }),
+          )
+        }
         if (path === `/api/v1/scans/${scan.publicId}`) {
           return Promise.resolve(
             new Response(JSON.stringify(scan), { status: 200 }),
@@ -298,9 +311,13 @@ describe('App', () => {
     expect(
       screen.getByText('<img src=x onerror="window.findingPwned=true">'),
     ).toBeInTheDocument()
+    expect(
+      screen.getByText(/historical scan.*persisted score/i),
+    ).toBeInTheDocument()
     const transactionItems = screen
       .getByRole('heading', { name: 'HTTP transactions' })
-      .nextElementSibling?.querySelectorAll(':scope > li')
+      .closest('section')
+      ?.querySelectorAll('ol.transaction-list > li')
     expect(transactionItems?.[0]).toHaveTextContent('302')
     expect(transactionItems?.[1]).toHaveTextContent('200')
     expect(document.querySelector('script')).toBeNull()

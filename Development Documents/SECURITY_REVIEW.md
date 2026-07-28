@@ -787,3 +787,90 @@ revocation, CT, path-building, or exhaustive cryptographic assessment.
 Phase 14 is complete at the locally verified implementation boundary. Linked
 requirements remain Implemented or Ongoing rather than automatically Verified,
 and threats are not promoted to Mitigated. Phase 15 is next but not assigned.
+
+---
+
+## SR-026-08 — Phase 15 Scoring and Results Interface
+
+- **Date:** 2026-07-28
+- **Baseline commit:** `f5019ed`
+- **Scope:** `backend/internal/scoring/`, migration 6,
+  `backend/internal/scan/`, Phase 15 scan API resources, and
+  `frontend/src/features/scans/`
+- **Requirements and threats:** SR-011–SR-014, SR-017–SR-019, SR-025–SR-028,
+  TM-006–TM-010, TM-014–TM-016
+- **Review type:** AI-assisted Phase 15 implementation and evidence review; no
+  human-review, hosted-CI, or Phase 15 image-build claim
+
+### Review focus
+
+- Versioned, deterministic 100-point scoring with the six planned categories
+- Transparent severity deductions, clamping, and explicit root-issue
+  deduplication
+- Normalised immutable snapshots and atomic scan completion
+- Value-free bounded cookie observations and historical score unavailability
+- Sanitised score, cookie, and certificate API resources
+- Inert rendering, filtering, detail selection, accessibility states, and
+  explicit scope limitations
+
+### Result
+
+No critical, high, or medium security defect was identified in the reviewed
+Phase 15 scope. Model version 1 starts at 100, deducts 25/15/8/3/0 for
+Critical/High/Medium/Low/Informational root issues, clamps every score to
+0–100, and always returns the six planned categories. Explicit mappings combine
+overlapping HSTS, transport, framing, CORS, and cookie root issues so one root
+issue is deducted once while preserving the contributing rule IDs and affected
+URLs.
+
+Migration 6 separates score snapshots, category scores, deductions, rule IDs,
+affected URLs, and value-free cookie observations into constrained tables.
+Update and direct-delete triggers preserve historical snapshots while retaining
+the existing target/scan cascade lifecycle. Transactions, findings, TLS
+observations, cookie observations, scoring data, and terminal scan state share
+one completion transaction. Pre-Phase 15 scans are not silently rescored and
+return an explicit unavailable result.
+
+The score, cookie, and certificate endpoints use UUID validation and the
+existing sanitised error envelope. Cookie responses have no value field.
+React renders score evidence, finding content, redirect/header values, cookie
+names/attributes, and certificate fields as text; no unsafe HTML insertion was
+introduced. The interface states that scores describe observed configuration
+posture, not total website security.
+
+### Verification evidence
+
+- Scoring tests cover model version, severity deductions, root deduplication,
+  category mappings/order, determinism, and 0–100 clamping.
+- Service, repository, and API tests cover score creation, value-free cookies,
+  historical unavailability, immutability, sanitised hostile data, and atomic
+  rollback.
+- Full Go tests, vet, and formatting passed.
+- PostgreSQL migrations through 6 and sequential target/scan repository
+  integration suites passed.
+- Frontend format, lint, typecheck, 15/15 tests, and build passed. Coverage
+  includes filters, finding details, keyboard use, empty/error/unavailable
+  states, hostile markup, and cookie-value exclusion.
+- Baseline `govulncheck` and current `npm audit` reported zero vulnerabilities.
+
+### Residual risks and evidence boundaries
+
+- Scoring is a transparent prioritisation aid, not a complete security
+  measurement; finding quality and deployment context affect the result.
+- A score snapshot is immutable under its recorded model version. Historical
+  scans without a snapshot remain unavailable rather than being recomputed.
+- The historic Phase 14 session lacked migration 5/PostgreSQL execution. This
+  later session supplied that evidence and committed the Phase 12–14 baseline
+  as `f5019ed`.
+- Docker images were built for `f5019ed` before Phase 15. No Phase 15 image
+  build is claimed.
+- Hosted CI, human security review, and final combined Phase 15 checks remain
+  incomplete. The application remains loopback-only.
+
+### Status and transition
+
+Phase 15 is complete at the local implementation boundary. Linked controls
+remain Implemented rather than Verified, and TM-007 remains Partially
+Mitigated. The user explicitly overrides the normal new-session rule and
+assigns Phase 16 next in this same session after a separate verified Phase 15
+commit. This record is not that commit and is not human-review evidence.
