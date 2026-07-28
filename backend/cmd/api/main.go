@@ -15,6 +15,7 @@ import (
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/database"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/rules"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/scan"
+	"github.com/webguard-auditor/webguard-auditor/backend/internal/scanner/cors"
 	scannerdns "github.com/webguard-auditor/webguard-auditor/backend/internal/scanner/dns"
 	scannerhttp "github.com/webguard-auditor/webguard-auditor/backend/internal/scanner/httpclient"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/scanner/redirects"
@@ -63,6 +64,11 @@ func main() {
 		logger.Error("scanner redirect configuration rejected")
 		os.Exit(1)
 	}
+	corsProber, err := cors.New(destinationValidator, httpClient)
+	if err != nil {
+		logger.Error("scanner CORS prober could not be created")
+		os.Exit(1)
+	}
 	ruleRegistry, err := rules.NewRegistry(rules.ProductionRules()...)
 	if err != nil {
 		logger.Error("rule registry configuration rejected")
@@ -77,6 +83,7 @@ func main() {
 		targetRepository,
 		scanRepository,
 		redirectFollower,
+		corsProber,
 		ruleExecutor,
 		cfg.ScannerScanTimeout,
 		cfg.ScannerConcurrent,

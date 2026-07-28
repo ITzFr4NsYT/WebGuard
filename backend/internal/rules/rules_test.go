@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/webguard-auditor/webguard-auditor/backend/internal/certificate"
+	"github.com/webguard-auditor/webguard-auditor/backend/internal/cookie"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/findings"
 )
 
@@ -26,6 +28,18 @@ func (rule sampleRule) Evaluate(_ context.Context, input EvaluationContext) ([]f
 	}
 	if len(input.Transactions) > 0 {
 		input.Transactions[0].ResponseHeaders["Mutated"] = []string{"only local copy"}
+		if len(input.Transactions[0].Cookies) > 0 {
+			input.Transactions[0].Cookies[0].Name = "mutated"
+			if len(input.Transactions[0].Cookies[0].ConflictingAttributes) > 0 {
+				input.Transactions[0].Cookies[0].ConflictingAttributes[0] = "mutated"
+			}
+		}
+	}
+	if len(input.CertificateObservations) > 0 {
+		input.CertificateObservations[0].Subject = "mutated"
+		if len(input.CertificateObservations[0].DNSNames) > 0 {
+			input.CertificateObservations[0].DNSNames[0] = "mutated.example"
+		}
 	}
 	return append([]findings.Draft(nil), rule.drafts...), rule.err
 }
@@ -163,6 +177,11 @@ func TestExecutorIsDeterministicAndRequiresEvidence(t *testing.T) {
 	}
 	input := EvaluationContext{Transactions: []Transaction{{
 		ResponseHeaders: map[string][]string{"Original": {"value"}},
+		Cookies: []cookie.Observation{{
+			Name: "session", ConflictingAttributes: []string{"domain"},
+		}},
+	}}, CertificateObservations: []certificate.Observation{{
+		Subject: "CN=example.com", DNSNames: []string{"example.com"},
 	}}}
 	first, err := executor.Execute(context.Background(), input)
 	if err != nil {
@@ -184,6 +203,14 @@ func TestExecutorIsDeterministicAndRequiresEvidence(t *testing.T) {
 	}
 	if _, mutated := input.Transactions[0].ResponseHeaders["Mutated"]; mutated {
 		t.Fatal("rule mutated the caller's evaluation context")
+	}
+	if input.Transactions[0].Cookies[0].Name != "session" ||
+		input.Transactions[0].Cookies[0].ConflictingAttributes[0] != "domain" {
+		t.Fatal("rule mutated the caller's cookie observations")
+	}
+	if input.CertificateObservations[0].Subject != "CN=example.com" ||
+		input.CertificateObservations[0].DNSNames[0] != "example.com" {
+		t.Fatal("rule mutated the caller's TLS certificate observations")
 	}
 
 	noEvidence := sampleRule{

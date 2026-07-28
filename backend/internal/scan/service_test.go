@@ -2,6 +2,7 @@ package scan
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/netip"
@@ -11,8 +12,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/webguard-auditor/webguard-auditor/backend/internal/certificate"
+	"github.com/webguard-auditor/webguard-auditor/backend/internal/cookie"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/findings"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/rules"
+	"github.com/webguard-auditor/webguard-auditor/backend/internal/scanner/cors"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/scanner/redirects"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/target"
 )
@@ -36,6 +40,12 @@ func (function ruleExecutorFunc) Execute(
 	input rules.EvaluationContext,
 ) ([]findings.Finding, error) {
 	return function(ctx, input)
+}
+
+type corsProberFunc func(context.Context, string) (cors.Observation, error)
+
+func (function corsProberFunc) Probe(ctx context.Context, finalURL string) (cors.Observation, error) {
+	return function(ctx, finalURL)
 }
 
 type scanSampleRule struct{}
@@ -94,26 +104,29 @@ func TestNewServiceRejectsInvalidDependencies(t *testing.T) {
 		return redirects.Chain{}, nil
 	})
 	validRules := emptyRuleExecutor()
+	validCORS := emptyCORSProber()
 
 	tests := []struct {
 		name       string
 		targets    targetStore
 		scans      scanStore
 		follower   redirectFollower
+		cors       corsProber
 		rules      ruleExecutor
 		timeout    time.Duration
 		concurrent int
 	}{
-		{"nil target store", nil, validScanStore, validFollower, validRules, time.Second, 1},
-		{"nil scan store", validTargetStore, nil, validFollower, validRules, time.Second, 1},
-		{"nil follower", validTargetStore, validScanStore, nil, validRules, time.Second, 1},
-		{"nil rules", validTargetStore, validScanStore, validFollower, nil, time.Second, 1},
-		{"zero timeout", validTargetStore, validScanStore, validFollower, validRules, 0, 1},
-		{"zero capacity", validTargetStore, validScanStore, validFollower, validRules, time.Second, 0},
+		{"nil target store", nil, validScanStore, validFollower, validCORS, validRules, time.Second, 1},
+		{"nil scan store", validTargetStore, nil, validFollower, validCORS, validRules, time.Second, 1},
+		{"nil follower", validTargetStore, validScanStore, nil, validCORS, validRules, time.Second, 1},
+		{"nil CORS prober", validTargetStore, validScanStore, validFollower, nil, validRules, time.Second, 1},
+		{"nil rules", validTargetStore, validScanStore, validFollower, validCORS, nil, time.Second, 1},
+		{"zero timeout", validTargetStore, validScanStore, validFollower, validCORS, validRules, 0, 1},
+		{"zero capacity", validTargetStore, validScanStore, validFollower, validCORS, validRules, time.Second, 0},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			if _, err := NewService(test.targets, test.scans, test.follower, test.rules, test.timeout, test.concurrent); !errors.Is(err, ErrInvalid) {
+			if _, err := NewService(test.targets, test.scans, test.follower, test.cors, test.rules, test.timeout, test.concurrent); !errors.Is(err, ErrInvalid) {
 				t.Fatalf("NewService() error = %v, want ErrInvalid", err)
 			}
 		})
@@ -259,6 +272,370 @@ func TestServiceRunExecutesRulesAgainstSanitisedOutcome(t *testing.T) {
 		finding.AffectedURL != "https://example.com/start" ||
 		finding.Evidence["observation"] != "[REDACTED]" {
 		t.Fatalf("finding was not bounded and sanitised: %#v", finding)
+	}
+}
+
+func TestServiceCarriesCookieObservationsOnlyIntoRuleContext(t *testing.T) {
+	const sentinel = "COOKIE_SCAN_SENTINEL_a82e"
+	item := authorisedTarget(uuid.New())
+	store, capturedOutcome := capturingScanStore(uuid.New())
+	chain := redirects.Chain{
+		FinalURL: item.NormalisedURL,
+		Hops: []redirects.Hop{{
+			Sequence:   0,
+			RequestURL: item.NormalisedURL,
+			Method:     http.MethodGet,
+			StatusCode: http.StatusOK,
+			Headers: http.Header{
+				"Set-Cookie": {"session=" + sentinel + "; Secure; HttpOnly"},
+			},
+			Cookies: []cookie.Observation{{
+				Name: "session", SourceURL: item.NormalisedURL, Secure: true, HTTPOnly: true,
+				ConflictingAttributes: []string{"path"},
+			}},
+		}},
+	}
+	var capturedContext rules.EvaluationContext
+	engine := ruleExecutorFunc(func(_ context.Context, input rules.EvaluationContext) ([]findings.Finding, error) {
+		capturedContext = input
+		return []findings.Finding{}, nil
+	})
+	service := mustServiceUsingEngine(
+		t,
+		item,
+		store,
+		followerFunc(func(context.Context, string, string) (redirects.Chain, error) {
+			return chain, nil
+		}),
+		engine,
+		time.Second,
+		1,
+	)
+
+	if _, err := service.Run(context.Background(), item.PublicID); err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if len(capturedContext.Transactions) != 1 || len(capturedContext.Transactions[0].Cookies) != 1 {
+		t.Fatalf("rule context = %#v", capturedContext)
+	}
+	observation := capturedContext.Transactions[0].Cookies[0]
+	if observation.Name != "session" || !observation.Secure || !observation.HTTPOnly {
+		t.Fatalf("cookie observation = %#v", observation)
+	}
+	if capturedContext.Transactions[0].ResponseHeaders["Set-Cookie"][0] != "[REDACTED]" {
+		t.Fatalf("rule headers = %#v", capturedContext.Transactions[0].ResponseHeaders)
+	}
+
+	chain.Hops[0].Cookies[0].Name = "changed"
+	chain.Hops[0].Cookies[0].ConflictingAttributes[0] = "changed"
+	if capturedContext.Transactions[0].Cookies[0].Name != "session" ||
+		capturedContext.Transactions[0].Cookies[0].ConflictingAttributes[0] != "path" {
+		t.Fatal("rule context aliases redirect chain cookie observations")
+	}
+
+	outcome := capturedOutcome()
+	encoded, err := json.Marshal(outcome)
+	if err != nil {
+		t.Fatalf("marshal outcome: %v", err)
+	}
+	if strings.Contains(string(encoded), sentinel) || strings.Contains(string(encoded), `"Cookies"`) {
+		t.Fatalf("cookie data reached persisted outcome: %s", encoded)
+	}
+	if outcome.Transactions[0].ResponseHeaders.Get("Set-Cookie") != "[REDACTED]" {
+		t.Fatalf("persisted Set-Cookie = %#v", outcome.Transactions[0].ResponseHeaders)
+	}
+}
+
+func TestServicePersistsAndClonesTLSObservationsOnFailedHandshake(t *testing.T) {
+	item := authorisedTarget(uuid.New())
+	store, capturedOutcome := capturingScanStore(uuid.New())
+	now := time.Date(2026, 7, 28, 1, 2, 3, 0, time.UTC)
+	chain := redirects.Chain{
+		FinalURL: item.NormalisedURL,
+		CertificateObservations: []certificate.Observation{{
+			Sequence: 0, SourceURL: item.NormalisedURL,
+			Subject: "CN=example.com", Issuer: "CN=example.com",
+			DNSNames: []string{"example.com"}, SelfSigned: true,
+			VerificationStatus:        certificate.StatusFailed,
+			VerificationErrorCategory: certificate.ErrorUntrustedChain,
+			ObservedAt:                now,
+		}},
+	}
+	var capturedContext rules.EvaluationContext
+	engine := ruleExecutorFunc(func(_ context.Context, input rules.EvaluationContext) ([]findings.Finding, error) {
+		capturedContext = input
+		return []findings.Finding{}, nil
+	})
+	service := mustServiceUsingEngine(
+		t,
+		item,
+		store,
+		followerFunc(func(context.Context, string, string) (redirects.Chain, error) {
+			return chain, errors.New("verified TLS handshake failed")
+		}),
+		engine,
+		time.Second,
+		1,
+	)
+
+	if _, err := service.Run(context.Background(), item.PublicID); err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	outcome := capturedOutcome()
+	if outcome.Status != StatusFailed || len(outcome.Certificates) != 1 ||
+		len(capturedContext.CertificateObservations) != 1 {
+		t.Fatalf("outcome=%#v context=%#v", outcome, capturedContext)
+	}
+	if outcome.Certificates[0].VerificationErrorCategory != certificate.ErrorUntrustedChain ||
+		capturedContext.CertificateObservations[0].DNSNames[0] != "example.com" {
+		t.Fatalf("TLS observations were not propagated: %#v / %#v", outcome.Certificates, capturedContext.CertificateObservations)
+	}
+	chain.CertificateObservations[0].DNSNames[0] = "changed.example"
+	outcome.Certificates[0].DNSNames[0] = "outcome-change.example"
+	if capturedContext.CertificateObservations[0].DNSNames[0] != "example.com" {
+		t.Fatal("rule context aliases TLS observations")
+	}
+}
+
+func TestServicePersistsCookieFindingsWithoutCookieValues(t *testing.T) {
+	const sentinel = "COOKIE_SERVICE_SENTINEL_3e8c"
+	item := authorisedTarget(uuid.New())
+	item.NormalisedURL = "https://example.com/account"
+	store, capturedOutcome := capturingScanStore(uuid.New())
+	registry, err := rules.NewRegistry(rules.ProductionRules()...)
+	if err != nil {
+		t.Fatalf("NewRegistry() error = %v", err)
+	}
+	executor, err := rules.NewExecutor(registry)
+	if err != nil {
+		t.Fatalf("NewExecutor() error = %v", err)
+	}
+	sourceURL := "https://example.com/account?private=removed#fragment"
+	rawCookie := "session=" + sentinel + "; HttpOnly; SameSite=Lax"
+	service := mustServiceUsingEngine(
+		t,
+		item,
+		store,
+		followerFunc(func(context.Context, string, string) (redirects.Chain, error) {
+			return redirects.Chain{
+				FinalURL: sourceURL,
+				Hops: []redirects.Hop{{
+					Sequence: 0, RequestURL: sourceURL, Method: http.MethodGet,
+					StatusCode: http.StatusOK,
+					Headers:    http.Header{"Set-Cookie": {"[REDACTED]"}},
+					Cookies:    cookie.ParseAll([]string{rawCookie}, sourceURL),
+					TLSUsed:    true,
+				}},
+			}, nil
+		}),
+		executor,
+		time.Second,
+		1,
+	)
+	if _, err := service.Run(context.Background(), item.PublicID); err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	outcome := capturedOutcome()
+	var cookieFinding *findings.Finding
+	for index := range outcome.Findings {
+		if outcome.Findings[index].RuleID == "cookie.missing_secure" {
+			cookieFinding = &outcome.Findings[index]
+			break
+		}
+	}
+	if cookieFinding == nil || cookieFinding.Evidence["name"] != "session" ||
+		cookieFinding.Evidence["source_url"] != "https://example.com/account" {
+		t.Fatalf("cookie finding missing or unsafe: %#v", outcome.Findings)
+	}
+	encoded, err := json.Marshal(outcome)
+	if err != nil {
+		t.Fatalf("marshal outcome: %v", err)
+	}
+	if strings.Contains(string(encoded), sentinel) {
+		t.Fatalf("cookie value reached scan outcome: %s", encoded)
+	}
+}
+
+func TestServicePassesCORSObservationOnlyToRules(t *testing.T) {
+	item := authorisedTarget(uuid.New())
+	store, capturedOutcome := capturingScanStore(uuid.New())
+	chain := redirects.Chain{
+		FinalURL: "https://example.com/final?route=public",
+		Hops: []redirects.Hop{{
+			Sequence: 0, RequestURL: item.NormalisedURL, Method: http.MethodGet,
+			StatusCode: http.StatusOK, Headers: http.Header{},
+		}},
+	}
+	probeObservation := cors.Observation{
+		Availability:      cors.AvailabilityComplete,
+		RequestsAttempted: 2,
+		Probes: []cors.Probe{{
+			Method: http.MethodGet, StatusCode: http.StatusOK,
+			Response: cors.ResponseMetadata{AllowOrigin: []string{cors.AttackerOrigin}},
+		}},
+	}
+	var (
+		probeURL        string
+		capturedContext rules.EvaluationContext
+	)
+	service := mustServiceUsingEngineAndCORS(
+		t,
+		item,
+		store,
+		followerFunc(func(context.Context, string, string) (redirects.Chain, error) {
+			return chain, nil
+		}),
+		corsProberFunc(func(_ context.Context, finalURL string) (cors.Observation, error) {
+			probeURL = finalURL
+			return probeObservation, nil
+		}),
+		ruleExecutorFunc(func(_ context.Context, input rules.EvaluationContext) ([]findings.Finding, error) {
+			capturedContext = input
+			return []findings.Finding{}, nil
+		}),
+		time.Second,
+		1,
+	)
+	if _, err := service.Run(context.Background(), item.PublicID); err != nil {
+		t.Fatalf("Run returned error: %v", err)
+	}
+	if probeURL != chain.FinalURL ||
+		capturedContext.CORS.Availability != cors.AvailabilityComplete ||
+		capturedContext.CORS.RequestsAttempted != 2 ||
+		capturedContext.CORS.Probes[0].Response.AllowOrigin[0] != cors.AttackerOrigin {
+		t.Fatalf("probe URL=%q rule context=%#v", probeURL, capturedContext.CORS)
+	}
+	probeObservation.Probes[0].Response.AllowOrigin[0] = "changed"
+	if capturedContext.CORS.Probes[0].Response.AllowOrigin[0] != cors.AttackerOrigin {
+		t.Fatal("rule context aliases prober observation")
+	}
+	encoded, err := json.Marshal(capturedOutcome())
+	if err != nil {
+		t.Fatalf("marshal outcome: %v", err)
+	}
+	for _, forbidden := range []string{"attacker.invalid", "RequestsAttempted", `"CORS"`, http.MethodOptions} {
+		if strings.Contains(string(encoded), forbidden) {
+			t.Fatalf("CORS probe data reached persisted outcome: %s", encoded)
+		}
+	}
+}
+
+func TestServiceTreatsCORSFailuresAsOptional(t *testing.T) {
+	tests := []struct {
+		name  string
+		probe corsProber
+	}{
+		{
+			name: "error",
+			probe: corsProberFunc(func(context.Context, string) (cors.Observation, error) {
+				return cors.Observation{Availability: cors.AvailabilityUnavailable}, errors.New("secret probe failure")
+			}),
+		},
+		{
+			name: "panic",
+			probe: corsProberFunc(func(context.Context, string) (cors.Observation, error) {
+				panic("secret probe panic")
+			}),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			item := authorisedTarget(uuid.New())
+			store, capturedOutcome := capturingScanStore(uuid.New())
+			var captured rules.EvaluationContext
+			service := mustServiceUsingEngineAndCORS(
+				t,
+				item,
+				store,
+				followerFunc(func(context.Context, string, string) (redirects.Chain, error) {
+					return redirects.Chain{
+						FinalURL: item.NormalisedURL,
+						Hops: []redirects.Hop{{
+							Sequence: 0, RequestURL: item.NormalisedURL,
+							Method: http.MethodGet, StatusCode: http.StatusOK,
+						}},
+					}, nil
+				}),
+				tt.probe,
+				ruleExecutorFunc(func(_ context.Context, input rules.EvaluationContext) ([]findings.Finding, error) {
+					captured = input
+					return []findings.Finding{}, nil
+				}),
+				time.Second,
+				1,
+			)
+			if _, err := service.Run(context.Background(), item.PublicID); err != nil {
+				t.Fatalf("Run returned error: %v", err)
+			}
+			outcome := capturedOutcome()
+			if outcome.Status != StatusCompleted || outcome.ErrorCode != "" ||
+				captured.CORS.Availability != cors.AvailabilityUnavailable {
+				t.Fatalf("outcome=%#v CORS=%#v", outcome, captured.CORS)
+			}
+		})
+	}
+}
+
+func TestServiceSkipsCORSAfterBaselineFailure(t *testing.T) {
+	item := authorisedTarget(uuid.New())
+	store, _ := capturingScanStore(uuid.New())
+	probeCalled := false
+	service := mustServiceUsingEngineAndCORS(
+		t,
+		item,
+		store,
+		followerFunc(func(context.Context, string, string) (redirects.Chain, error) {
+			return redirects.Chain{}, &redirects.RedirectError{Code: redirects.ErrorRequest}
+		}),
+		corsProberFunc(func(context.Context, string) (cors.Observation, error) {
+			probeCalled = true
+			return cors.Observation{}, nil
+		}),
+		emptyRuleExecutor(),
+		time.Second,
+		1,
+	)
+	if _, err := service.Run(context.Background(), item.PublicID); err != nil {
+		t.Fatalf("Run returned error: %v", err)
+	}
+	if probeCalled {
+		t.Fatal("CORS prober ran after baseline failure")
+	}
+}
+
+func TestServiceStopsOptionalCORSWorkOnCancellation(t *testing.T) {
+	item := authorisedTarget(uuid.New())
+	store, capturedOutcome := capturingScanStore(uuid.New())
+	ctx, cancel := context.WithCancel(context.Background())
+	probeCalls := 0
+	service := mustServiceUsingEngineAndCORS(
+		t,
+		item,
+		store,
+		followerFunc(func(context.Context, string, string) (redirects.Chain, error) {
+			return redirects.Chain{
+				FinalURL: item.NormalisedURL,
+				Hops: []redirects.Hop{{
+					Sequence: 0, RequestURL: item.NormalisedURL,
+					Method: http.MethodGet, StatusCode: http.StatusOK,
+				}},
+			}, nil
+		}),
+		corsProberFunc(func(probeCtx context.Context, _ string) (cors.Observation, error) {
+			probeCalls++
+			cancel()
+			<-probeCtx.Done()
+			return cors.Observation{Availability: cors.AvailabilityUnavailable}, probeCtx.Err()
+		}),
+		emptyRuleExecutor(),
+		time.Second,
+		1,
+	)
+	if _, err := service.Run(ctx, item.PublicID); err != nil {
+		t.Fatalf("Run returned error: %v", err)
+	}
+	if probeCalls != 1 || capturedOutcome().Status != StatusCompleted {
+		t.Fatalf("probe calls=%d outcome=%#v", probeCalls, capturedOutcome())
 	}
 }
 
@@ -551,6 +928,28 @@ func mustServiceUsingEngine(
 	timeout time.Duration,
 	capacity int,
 ) *Service {
+	return mustServiceUsingEngineAndCORS(
+		t,
+		item,
+		store,
+		follower,
+		emptyCORSProber(),
+		engine,
+		timeout,
+		capacity,
+	)
+}
+
+func mustServiceUsingEngineAndCORS(
+	t *testing.T,
+	item target.Target,
+	store scanStore,
+	follower redirectFollower,
+	prober corsProber,
+	engine ruleExecutor,
+	timeout time.Duration,
+	capacity int,
+) *Service {
 	t.Helper()
 	service, err := NewService(
 		targetStoreFunc(func(_ context.Context, id uuid.UUID) (target.Target, error) {
@@ -561,6 +960,7 @@ func mustServiceUsingEngine(
 		}),
 		store,
 		follower,
+		prober,
 		engine,
 		timeout,
 		capacity,
@@ -574,6 +974,12 @@ func mustServiceUsingEngine(
 func emptyRuleExecutor() ruleExecutor {
 	return ruleExecutorFunc(func(context.Context, rules.EvaluationContext) ([]findings.Finding, error) {
 		return []findings.Finding{}, nil
+	})
+}
+
+func emptyCORSProber() corsProber {
+	return corsProberFunc(func(context.Context, string) (cors.Observation, error) {
+		return cors.Observation{Availability: cors.AvailabilityUnavailable}, nil
 	})
 }
 

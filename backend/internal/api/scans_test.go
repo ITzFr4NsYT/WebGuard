@@ -202,6 +202,43 @@ func TestScanListGetTransactionsAndFindings(t *testing.T) {
 	})
 }
 
+func TestFindingsAPIResponseNeverReturnsCookieValues(t *testing.T) {
+	const sentinel = "COOKIE_API_SENTINEL_63af"
+	scanID := uuid.New()
+	item, err := findings.New("cookie.missing_secure", "1.0.0", findings.Draft{
+		Title: "Cookie is missing the Secure attribute", Category: "cookie",
+		Severity: findings.SeverityMedium, Confidence: findings.ConfidenceHigh,
+		AffectedURL: "https://example.com/account?private=removed#fragment",
+		Evidence: map[string]string{
+			"set_cookie": "session=" + sentinel,
+			"name":       "session", "source_url": "https://example.com/account",
+			"secure": "false", "http_only": "true", "same_site": "lax",
+		},
+		Explanation: "The observed metadata did not include Secure.",
+		Impact:      "The value could be sent over an unencrypted connection.",
+		Remediation: "Add Secure and use HTTPS.",
+		References:  []string{"https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Set-Cookie"},
+	})
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	item.PublicID = uuid.New()
+	store := defaultAPIScanStore()
+	store.findings = func(_ context.Context, id uuid.UUID) ([]findings.Finding, error) {
+		if id != scanID {
+			t.Fatalf("ListFindings() id = %s", id)
+		}
+		return []findings.Finding{item}, nil
+	}
+	response := serve(testScanRouter(store, defaultAPIScanRunner(), io.Discard),
+		http.MethodGet, "/api/v1/scans/"+scanID.String()+"/findings")
+	if response.Code != http.StatusOK || strings.Contains(response.Body.String(), sentinel) ||
+		!strings.Contains(response.Body.String(), `"set_cookie":"[REDACTED]"`) ||
+		!strings.Contains(response.Body.String(), `"category":"cookie"`) {
+		t.Fatalf("unsafe findings response: status=%d body=%s", response.Code, response.Body.String())
+	}
+}
+
 func TestScanRoutesRejectInvalidIdentifiers(t *testing.T) {
 	router := testScanRouter(defaultAPIScanStore(), defaultAPIScanRunner(), io.Discard)
 	for _, test := range []struct {

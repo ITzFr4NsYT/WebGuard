@@ -191,6 +191,39 @@ func TestClientIgnoresProxyEnvironmentAndDoesNotFollowRedirects(t *testing.T) {
 	}
 }
 
+func TestDoWithOptionsDoesNotFollowRedirects(t *testing.T) {
+	redirectTargetReached := false
+	target := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		redirectTargetReached = true
+	}))
+	defer target.Close()
+	source := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		writer.Header().Set("Location", target.URL)
+		writer.WriteHeader(http.StatusTemporaryRedirect)
+	}))
+	defer source.Close()
+
+	client := mustClient(t)
+	var dialled []string
+	client.dial = recordingServerDialer(&dialled, source.Listener.Addr().String())
+	result, err := client.DoWithOptions(
+		context.Background(),
+		RequestOptions{
+			Method: http.MethodGet,
+			Header: http.Header{"Origin": {"https://attacker.invalid"}},
+		},
+		"http://public.example/",
+		validatedDestination("public.example", "8.8.8.8"),
+	)
+	if err != nil {
+		t.Fatalf("DoWithOptions returned error: %v", err)
+	}
+	if result.StatusCode != http.StatusTemporaryRedirect ||
+		redirectTargetReached || len(dialled) != 1 {
+		t.Fatalf("result=%#v redirect followed=%t dialled=%v", result, redirectTargetReached, dialled)
+	}
+}
+
 func TestClientUsesHostnameForTLSVerification(t *testing.T) {
 	var receivedHost string
 	server := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
@@ -221,6 +254,13 @@ func TestClientUsesHostnameForTLSVerification(t *testing.T) {
 	if len(dialled) != 1 || dialled[0] != "8.8.8.8:443" {
 		t.Fatalf("dialled addresses = %v", dialled)
 	}
+	if result.TLSObservation == nil ||
+		result.TLSObservation.VerificationStatus != "verified" ||
+		!result.TLSObservation.ChainVerified ||
+		!result.TLSObservation.HostnameVerified ||
+		result.TLSObservation.SourceURL != "https://example.com/" {
+		t.Fatalf("TLS observation = %#v", result.TLSObservation)
+	}
 }
 
 func TestClientRejectsUntrustedAndMismatchedTLSCertificates(t *testing.T) {
@@ -244,13 +284,26 @@ func TestClientRejectsUntrustedAndMismatchedTLSCertificates(t *testing.T) {
 			}
 			client.dial = recordingServerDialer(nil, server.Listener.Addr().String())
 
-			_, err := client.Do(
+			result, err := client.Do(
 				context.Background(),
 				http.MethodGet,
 				"https://"+tt.hostname+"/",
 				validatedDestination(tt.hostname, "8.8.8.8"),
 			)
 			assertRequestError(t, err, ErrorTLS)
+			if result.TLSObservation == nil ||
+				result.TLSObservation.VerificationStatus != "failed" ||
+				result.TLSObservation.ChainVerified {
+				t.Fatalf("TLS failure observation = %#v", result.TLSObservation)
+			}
+			if tt.trust {
+				if result.TLSObservation.VerificationErrorCategory != "hostname_mismatch" {
+					t.Fatalf("category = %q, want hostname_mismatch", result.TLSObservation.VerificationErrorCategory)
+				}
+			} else if result.TLSObservation.VerificationErrorCategory != "untrusted_chain" ||
+				!result.TLSObservation.SelfSigned {
+				t.Fatalf("untrusted observation = %#v", result.TLSObservation)
+			}
 		})
 	}
 }
@@ -312,6 +365,27 @@ func TestClientEnforcesHeaderAndBodyLimits(t *testing.T) {
 		client.options.MaxResponseBodyBytes = 1024
 		client.dial = recordingServerDialer(nil, server.Listener.Addr().String())
 		_, err := client.Do(context.Background(), http.MethodGet, "http://public.example/", validatedDestination("public.example", "8.8.8.8"))
+		assertRequestError(t, err, ErrorBodyTooLarge)
+	})
+
+	t.Run("discarded controlled body", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(writer, strings.Repeat("b", 2048))
+		}))
+		defer server.Close()
+
+		client := mustClient(t)
+		client.options.MaxResponseBodyBytes = 1024
+		client.dial = recordingServerDialer(nil, server.Listener.Addr().String())
+		_, err := client.DoWithOptions(
+			context.Background(),
+			RequestOptions{
+				Method: http.MethodGet,
+				Header: http.Header{"Origin": {"https://attacker.invalid"}},
+			},
+			"http://public.example/",
+			validatedDestination("public.example", "8.8.8.8"),
+		)
 		assertRequestError(t, err, ErrorBodyTooLarge)
 	})
 }
@@ -499,6 +573,114 @@ func TestRequestErrorsDoNotDiscloseInternalDetails(t *testing.T) {
 			t.Fatalf("safe error disclosed %q: %q", sensitive, requestErr.Error())
 		}
 	}
+}
+
+func TestHTTPSConnectionFailureDoesNotCreateCertificateObservation(t *testing.T) {
+	client := mustClient(t)
+	client.dial = func(context.Context, string, string) (net.Conn, error) {
+		return nil, errors.New("connection unavailable")
+	}
+	result, err := client.Do(
+		context.Background(),
+		http.MethodGet,
+		"https://public.example/",
+		validatedDestination("public.example", "8.8.8.8"),
+	)
+	assertRequestError(t, err, ErrorConnection)
+	if result.TLSObservation != nil {
+		t.Fatalf("connection failure created certificate observation: %#v", result.TLSObservation)
+	}
+}
+
+func TestDoWithOptionsAllowsOnlyControlledRequests(t *testing.T) {
+	var receivedMethod string
+	var receivedHeaders http.Header
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		receivedMethod = request.Method
+		receivedHeaders = request.Header.Clone()
+		_, _ = io.WriteString(writer, "probe body must not be captured")
+	}))
+	defer server.Close()
+
+	client := mustClient(t)
+	client.dial = recordingServerDialer(nil, server.Listener.Addr().String())
+	result, err := client.DoWithOptions(
+		context.Background(),
+		RequestOptions{
+			Method: http.MethodOptions,
+			Header: http.Header{
+				"Origin":                         {"https://attacker.invalid"},
+				"Access-Control-Request-Method":  {http.MethodGet},
+				"Access-Control-Request-Headers": {"Content-Type"},
+			},
+		},
+		"http://public.example/",
+		validatedDestination("public.example", "8.8.8.8"),
+	)
+	if err != nil {
+		t.Fatalf("DoWithOptions returned error: %v", err)
+	}
+	if result.StatusCode != http.StatusOK || receivedMethod != http.MethodOptions || result.Body != nil {
+		t.Fatalf("result=%#v method=%q", result, receivedMethod)
+	}
+	if receivedHeaders.Get("Origin") != "https://attacker.invalid" ||
+		receivedHeaders.Get("Access-Control-Request-Method") != http.MethodGet ||
+		receivedHeaders.Get("Access-Control-Request-Headers") != "Content-Type" ||
+		receivedHeaders.Get("User-Agent") != UserAgent {
+		t.Fatalf("request headers = %#v", receivedHeaders)
+	}
+	for _, forbidden := range []string{"Cookie", "Authorization", "Proxy-Authorization"} {
+		if receivedHeaders.Get(forbidden) != "" {
+			t.Fatalf("request included forbidden %s header", forbidden)
+		}
+	}
+}
+
+func TestDoWithOptionsRejectsMethodsAndHeadersBeforeDial(t *testing.T) {
+	tests := []struct {
+		name    string
+		options RequestOptions
+		code    ErrorCode
+	}{
+		{name: "post", options: RequestOptions{Method: http.MethodPost}, code: ErrorMethodNotAllowed},
+		{name: "cookie", options: RequestOptions{Method: http.MethodGet, Header: http.Header{"Cookie": {"secret=value"}}}, code: ErrorInvalidRequest},
+		{name: "authorization", options: RequestOptions{Method: http.MethodGet, Header: http.Header{"Authorization": {"Bearer secret"}}}, code: ErrorInvalidRequest},
+		{name: "user agent", options: RequestOptions{Method: http.MethodGet, Header: http.Header{"User-Agent": {"other"}}}, code: ErrorInvalidRequest},
+		{name: "multiple values", options: RequestOptions{Method: http.MethodGet, Header: http.Header{"Origin": {"https://one.invalid", "https://two.invalid"}}}, code: ErrorInvalidRequest},
+		{name: "control", options: RequestOptions{Method: http.MethodGet, Header: http.Header{"Origin": {"https://attacker.invalid\r\nX-Evil: yes"}}}, code: ErrorInvalidRequest},
+		{name: "oversized", options: RequestOptions{Method: http.MethodGet, Header: http.Header{"Origin": {strings.Repeat("a", MaximumControlledHeaderValueBytes+1)}}}, code: ErrorInvalidRequest},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			client := mustClient(t)
+			client.dial = func(context.Context, string, string) (net.Conn, error) {
+				t.Fatal("invalid controlled request attempted a connection")
+				return nil, nil
+			}
+			_, err := client.DoWithOptions(
+				context.Background(),
+				tt.options,
+				"http://public.example/",
+				validatedDestination("public.example", "8.8.8.8"),
+			)
+			assertRequestError(t, err, tt.code)
+		})
+	}
+}
+
+func TestLegacyDoStillRejectsOptions(t *testing.T) {
+	client := mustClient(t)
+	client.dial = func(context.Context, string, string) (net.Conn, error) {
+		t.Fatal("legacy OPTIONS attempted a connection")
+		return nil, nil
+	}
+	_, err := client.Do(
+		context.Background(),
+		http.MethodOptions,
+		"http://public.example/",
+		validatedDestination("public.example", "8.8.8.8"),
+	)
+	assertRequestError(t, err, ErrorMethodNotAllowed)
 }
 
 type changingResolver struct {

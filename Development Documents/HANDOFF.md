@@ -2,20 +2,20 @@
 
 ## 1. Session Metadata
 
-- **Date:** 2026-07-20
-- **Agent or model:** GPT-5.6 Sol
+- **Date:** 2026-07-28
+- **Agent or model:** GPT-5 Codex
 - **Branch:** `master`
 - **Baseline commit:** `786e543`
-- **Session objective:** Document completed Phase 11 — bounded deterministic CSP parsing and 13 CSP rules.
+- **Session objective:** Implement and document Phase 14 TLS certificate analysis.
 
 ## 2. Current Project Status
 
-- **Current development area:** Content Security Policy analysis
-- **Current objective:** Bounded multi-header CSP parsing, 13 defensive rules, redacted evidence, tests, and security review
+- **Current development area:** Phase 14 complete; Milestone 6 preparation
+- **Current objective:** Stop at the completed Phase 14 boundary
 - **Objective status:** Complete
-- **Last completed objective:** Phase 11 — Content Security Policy Analysis
-- **Next planned objective:** Phase 12, not assigned; stop at the phase boundary
-- **Overall repository state:** Operational target and synchronous scan workflows, ten Phase 10 header/transport rules plus 13 CSP rules, constrained immutable finding persistence, a findings GET API, and safe frontend findings display
+- **Last completed objective:** Phase 14 — TLS Certificate Analysis
+- **Next planned objective:** Phase 15, not assigned
+- **Overall repository state:** Operational target and synchronous scan workflows, 47 production rules (ten header/transport, 13 CSP, ten cookie, seven CORS, seven TLS), constrained immutable finding and TLS-observation persistence, a findings GET API, and safe generic frontend findings display
 
 ## 3. Repository State
 
@@ -51,6 +51,35 @@
   without enforcement; missing `default-src`, `object-src`, `base-uri`, and
   `frame-ancestors`; unsafe inline/eval, wildcard, plain HTTP, and broad scheme
   sources; duplicate directives; and invalid or suspicious syntax.
+- Bounded cookie parser that examines `Set-Cookie` at every response hop and
+  retains only value-free in-memory observations: names, source URLs, relevant
+  attributes, expiry metadata, and bounded malformed/duplicate diagnostics.
+- Ten registered cookie rules covering missing Secure, HttpOnly, and SameSite;
+  SameSite=None without Secure; broad Domain and root Path scope; __Secure- and
+  __Host- prefix violations; conflicting same-name scopes; and long-lived
+  sensitive-looking cookies.
+- `Set-Cookie` is redacted before transaction persistence. Cookie observations
+  are not persisted; only validated, bounded, value-free findings follow the
+  existing findings persistence and API path.
+- Controlled CORS prober issuing exactly two credential-free requests to the
+  successful baseline scan's final canonical URL: attacker-origin `GET` and a
+  fixed `OPTIONS` preflight for `GET` plus `Content-Type`.
+- Fresh destination validation before each CORS request, strict pinned dialing,
+  no automatic redirects, no credentials, and no probe persistence.
+- Bounded relevant-only CORS metadata cloned into rule evaluation, with safe
+  partial/unavailable behavior.
+- Seven contextual CORS rules covering wildcard origin, attacker-origin
+  reflection, credentials, missing `Vary: Origin`, broad methods, broad
+  headers, and inconsistent preflight behavior. Wildcard alone is
+  informational, never critical.
+- Bounded leaf-certificate observations collected from every existing HTTPS
+  redirect attempt, including typed verification failures, with no additional
+  network request and no insecure TLS option.
+- Seven TLS rules covering expiry, not-yet-valid dates, hostname mismatch,
+  untrusted chains, self-signed leaf certificates, expiry within 30 days, and
+  reliably detectable weak signatures or RSA keys.
+- Migration 5 constrained immutable TLS certificate observations and atomic
+  persistence with transactions, findings, and terminal scan state.
 - Ordered persisted findings retrieval through
   `GET /api/v1/scans/{scanId}/findings`.
 - Frontend findings loading, error, empty, and detail display with inert
@@ -58,9 +87,8 @@
 
 ### Components not implemented
 
-- Phase 12 and later advanced rules, authentication and tenant isolation, rate
-  limiting, exports, reports, comparison, background/distributed workers, and
-  demo target.
+- Phase 15 and later work, authentication and tenant isolation, rate limiting,
+  exports, reports, comparison, background/distributed workers, and demo target.
 
 ### Application entry points
 
@@ -115,7 +143,7 @@
 - Wired production to an intentional empty registry; no real rule, findings
   endpoint, or findings UI was added.
 - Added Phase 9 unit, service, and PostgreSQL integration coverage and review
-  record SR-026-01. Human review remains pending.
+  record SR-026-01. Subsequent human review was completed on 2026-07-20.
 - Added ten Phase 10 production header/transport rules with deterministic,
   bounded, final-transaction evaluation and focused test coverage.
 - Added production-rule finding persistence evidence and ordered findings
@@ -132,6 +160,30 @@
 - Recorded Phase 11 validation and dedicated AI security review SR-026-03,
   which found no medium, high, or critical issues, without promoting any
   requirement to Verified or threat to Mitigated.
+- Added the Phase 12 bounded, deterministic, value-free cookie parser and ten
+  production cookie rules, with all-hop extraction before header redaction.
+- Added parser, rule, redirect, scan-service, findings redaction, API,
+  conditional PostgreSQL repository, and generic findings UI regression
+  coverage proving sentinel cookie values do not cross persistence or response
+  boundaries.
+- Marked Phase 12 complete and, under explicit user authorisation, transitioned
+  in the same session to Phase 13.
+- Completed Phase 13's two-request CORS prober, safe rule-only observation
+  pipeline, seven contextual rules, and focused security tests.
+- Completed final verification and Milestone 5.
+- Added bounded, deterministic leaf-certificate observation extraction from
+  successful verified connections and typed TLS verification failures.
+- Propagated observations through failed redirect attempts, scan outcomes, and
+  cloned rule contexts without adding a probe or bypassing TLS verification.
+- Added migration 5 and parameterised repository persistence/retrieval for at
+  most six immutable certificate observations per scan.
+- Added seven versioned TLS rules and raised the deterministic production
+  registry from 40 to 47 rules.
+- Updated the frontend lockfile from vulnerable transitive
+  `brace-expansion` 5.0.7 to 5.0.8 after the current audit reported a
+  high-severity denial-of-service advisory.
+- Completed Phase 14 implementation and local non-PostgreSQL verification;
+  Phase 15 is next but not assigned.
 
 ## 5. Architecture and Security Decisions
 
@@ -162,12 +214,28 @@
 - The HTTP client copies and revalidates each destination snapshot, then ignores the transport-supplied hostname and dials candidates directly in resolver order.
 - Each request uses a fresh transport with proxy inheritance disabled and keep-alives disabled, preventing cross-snapshot connection reuse.
 - The canonical URL hostname must match the destination hostname. TLS verifies that hostname and cannot be disabled through production configuration.
+- Phase 14 reads certificate metadata only from the existing verified
+  connection or Go's typed verification failure. It performs no independent
+  handshake, retry, trust decision, or additional request.
+- Only the leaf certificate is retained. Raw DER, raw verification errors,
+  intermediate/root certificates, OCSP data, and SCTs are excluded.
+- Certificate observations are capped at the six requests permitted by the
+  five-redirect limit. Subject/issuer, serial, DNS names, algorithms, URLs, and
+  categories are bounded and control-stripped before rule evaluation.
+- A fixed observation timestamp makes validity and 30-day expiry evaluation
+  deterministic. Self-signing requires matching raw issuer/subject plus a
+  valid signature by the leaf key; a self-signed finding suppresses the
+  redundant generic untrusted-chain finding.
+- Weak cryptography is deliberately limited to reliably detectable
+  certificate metadata: MD2, MD5, and SHA-1 signatures and RSA keys below
+  2048 bits. Phase 14 is not a cipher-suite, revocation, CT, or comprehensive
+  cryptographic assessment.
 - The Phase 6 client remains single-hop. The redirect follower manually resolves
   and revalidates every hop before invoking it, with a hard maximum of five.
 - Responses are collected within configured header/body limits under an overall deadline and closed before the client returns.
-- Rules execute after bounded scan collection against a deep copy of the
-  transaction headers. Production registers ten deterministic Phase 10
-  header/transport rules plus 13 deterministic passive CSP rules.
+- Rules execute after bounded scan collection against deep-cloned input.
+  Production registers 40 deterministic rules: ten Phase 10 header/transport,
+  13 CSP, ten cookie, and seven contextual CORS rules.
 - Finding construction is the mandatory validation/redaction boundary. Rule ID,
   version, evidence, explanation, impact, remediation, and references are
   required; values are bounded before database access.
@@ -188,15 +256,40 @@
 - CSP evidence redacts nonce/hash payloads, URL queries/fragments, credentials,
   and secret-like text. CSP is defence in depth and a finding does not prove XSS
   or exploitability.
+- Cookie parsing is capped at 64 observations, 8192 bytes per header, 256
+  characters per name, 1024 per retained attribute, and 16 duplicate/conflict
+  notices. Cookie values and unrecognised attribute values are never retained.
+- Cookie observations exist only in cloned in-memory rule context and are
+  collected for every redirect/final response hop. Persisted transaction
+  headers contain only `[REDACTED]` for `Set-Cookie`; only findings are
+  persisted from cookie analysis.
+- CORS probing occurs only after a successful baseline scan and uses that
+  scan's final canonical URL. Exactly two requests are permitted: credential-
+  free `GET` with `Origin: https://attacker.invalid`, then credential-free
+  `OPTIONS` with fixed `GET` and `Content-Type` preflight headers.
+- URL/DNS/IP destination validation runs independently before each CORS
+  request. The existing pinned client retains TLS verification, disabled proxy
+  inheritance, all request/response limits, and no redirect following.
+- CORS probe bodies, credentials, arbitrary headers, methods, and results are
+  not persisted. At most two observations containing only bounded status and
+  relevant headers are cloned into rule evaluation.
+- CORS findings are route-specific, unauthenticated configuration signals.
+  Behavior may differ by route, origin, method, or authentication state; a
+  wildcard alone is informational rather than critical.
 - Finding API errors use the existing sanitised envelope, and React renders
   finding values as text without raw HTML.
 
 ## 6. Database and Migration State
 
-- **Current migration version:** 3 (`00003_create_findings.sql`)
-- **Schema changes:** `targets`, `scans`, `http_transactions`, and `findings` tables plus Goose metadata
+- **Current migration version:** 5 (`00005_create_tls_certificate_observations.sql`)
+- **Schema changes:** `targets`, `scans`, `http_transactions`, `findings`, and `tls_certificate_observations` tables plus Goose metadata
 - **Persistence:** Named Compose volume `postgres-data`
 - **Migration execution:** Dedicated `webguard-migrate up|down` binary; Compose runs `up` before the API
+- **Finding identity correction:** Migration 4 permits distinct observations to
+  produce same-titled findings from one rule while retaining per-scan sequence
+  uniqueness.
+- **TLS observation persistence:** Migration 5 stores ordered bounded leaf
+  metadata with database constraints and an update-rejection trigger.
 - **Known concerns:** The Compose fallback credential is local-only. Hosted deployments should use separate migration and runtime database roles.
 
 ## 7. API State
@@ -226,8 +319,11 @@ dependency details are not returned.
 - `frontend/src/features/scans/` contains the scan action and plain-text result/transaction views.
 - `frontend/src/features/scans/ScanResults.tsx` renders persisted finding
   details, evidence, and references as text.
-- The frontend suite contains 9 tests, including safe findings failures and
+- The frontend suite contains 10 tests, including safe findings failures and
   hostile script/image-like transaction and finding data rendered inertly.
+- The generic findings component test covers cookie-category findings and
+  redacted evidence without introducing a cookie-specific UI or exposing a
+  cookie value.
 
 ## 9. Tests and Validation
 
@@ -235,25 +331,32 @@ dependency details are not returned.
 | --- | --- | --- |
 | `gofmt -l .` | Passed | No unformatted backend files |
 | `go vet ./...` | Passed | No findings |
-| `go test -p 1 ./... -count=1` with `WEBGUARD_TEST_DATABASE_URL` | Passed | Serial uncached complete backend suite, including PostgreSQL integration |
+| `go test ./...` | Passed | Complete local backend suite; conditional PostgreSQL tests skipped without `WEBGUARD_TEST_DATABASE_URL` |
+| Phase 14 certificate model | Passed | Runtime-generated certificates cover bounds, sanitisation, DNS-name ordering/deduplication, metadata, stable failures, and deep cloning |
+| Phase 14 HTTP/redirect path | Passed | Verified success, unknown authority, hostname mismatch, no observation on connection failure, every-hop ordering, failed-attempt retention, and clone isolation |
+| Phase 14 TLS rules | Passed | Seven rule IDs, 30-day boundaries, overlap suppression, weak signatures/RSA keys, deterministic caps, and cancellation |
+| Phase 14 service integration | Passed | Failed-handshake observations reach cloned rule context and persisted outcome |
+| Phase 14 PostgreSQL integration | Conditional / not run | Migration 5 schema, constraints, immutability, retrieval, and atomic rollback tests exist; Docker/PostgreSQL was unavailable |
 | `go build ./cmd/api` | Passed | Local backend build |
 | `go build ./cmd/migrate` | Passed | Dedicated migration binary build |
 | `go mod verify` | Passed | All modules verified |
-| `govulncheck` | Blocked | Not rerun successfully for Phase 11; remains blocked from the baseline Windows sandbox attempt |
+| `govulncheck ./...` | Passed | Final Phase 12–13 run reported no vulnerabilities; supersedes the earlier Windows sandbox block |
+| Phase 14 `govulncheck ./...` | Passed | No Go vulnerabilities found |
 | `TestNormaliseURL` / `TestNewCreateParams` | Passed | URL schemes, credentials, hosts, controls, length, fragments, IDNA, and canonicalisation |
 | Target API tests | Passed | CRUD routes, body bounds, authorisation, request IDs, and sanitised dependency failures |
 | `TestPhase2Database` | Passed | Migration up/down/up, create/list/retrieve/delete, public IDs, not-found behavior, and authorisation constraints |
 | `npm run format:check` | Passed | Prettier |
 | `npm run lint` | Passed | ESLint, zero warnings |
 | `npm run typecheck` | Passed | TypeScript project build |
-| `npm test` | Passed | 9 tests |
+| `npm test` | Passed | Current frontend Vitest suite: 10/10 tests |
 | `npm run build` | Passed | Vite production build |
-| `npm audit --audit-level=high` | Passed | 0 vulnerabilities |
+| `npm audit --audit-level=high` | Passed after correction | Current audit initially found vulnerable transitive `brace-expansion` 5.0.7; lockfile update to 5.0.8 produced 0 vulnerabilities |
 | `docker compose config --quiet` | Passed | Compose configuration valid |
-| `docker compose up --build --detach` | Passed | Migration completed; frontend, backend, and PostgreSQL started |
-| Compose migration service | Passed | Exited 0 before API startup; migration version 3 current |
+| Phase 14 Compose/image checks | Not run | Docker Desktop Linux engine was not running |
+| Phase 14 migration service | Not run | Migration 5 could not be applied without Docker/PostgreSQL |
+| Live duplicate-finding regression | Passed | The authorised test target completed with HTTP 200 after migration 4; two stale `running` scan rows created by the former constraint failure were deleted at the user's request |
 | Compose health checks | Passed | PostgreSQL, backend, and frontend healthy |
-| Gitleaks | Passed | No leaks found in the Phase 11 scan |
+| Gitleaks | Passed via Docker | Local executable unavailable; Docker scan covered six commits and found no leaks |
 | Target API proxy exercise | Passed | Created, listed, retrieved, and deleted a target; fragment/casing normalisation confirmed |
 | Static no-network review | Passed | Target package contains no DNS resolver, dialer, or HTTP client |
 | Phase 4 focused tests | Passed | IPv4/IPv6 blocked categories, explicit range boundaries, mapped forms, malformed inputs, normalisation, metadata precedence, and public positives |
@@ -308,16 +411,36 @@ dependency details are not returned.
 | Final Phase 11 Compose checks | Passed | Compose configuration and image builds passed |
 | Final Phase 11 Gitleaks scan | Passed | No leaks found |
 | Phase 11 IDE lint | Passed | No diagnostics |
-| Phase 11 AI security review SR-026-03 | Passed | No medium, high, or critical issues; human review remains pending |
+| Phase 11 AI security review SR-026-03 | Passed | No medium, high, or critical issues; subsequent human review completed 2026-07-20 |
+| Phases 1–11 human review | Completed | All implemented work through Phase 11 was manually reviewed on 2026-07-20 |
 | Phase 11 vulnerability analysis | Incomplete | `govulncheck` was not rerun successfully and remains blocked from the baseline Windows sandbox attempt |
+| Phase 12 backend suite | Passed | Exact reported command: `go test ./...`; cookie parser, ten rules, all-hop pipeline, value-free findings/API, and service coverage passed |
+| Phase 12 conditional database test | Conditional / skipped without configuration | `TestScanRepositoryIntegration` runs only when `WEBGUARD_TEST_DATABASE_URL` is set; this checkpoint does not claim a new PostgreSQL-backed pass |
+| Phase 12 frontend Vitest suite | Passed | Exact reported result: 10/10 tests, including the generic findings UI cookie/redaction test |
+| Phase 12 hosted CI | Not run | No hosted CI evidence exists for this checkpoint |
+| Phase 12 vulnerability checkpoint | Superseded | The earlier blocked `govulncheck` status was superseded by the successful final Phase 12–13 run |
+| Phase 13 CORS prober | Passed | Exactly two credential-free final-URL requests; per-request validation; fixed GET/OPTIONS headers; no redirects, credentials, or persistence; bounded metadata |
+| Phase 13 CORS rules | Passed | Seven contextual rules; public wildcard, credential reflection, preflight, hostile-input, determinism, cancellation, and no-Critical coverage |
+| Phase 13 service integration | Passed | Final-URL orchestration, rule-only cloned observations, optional failure, cancellation, baseline-failure skip, and persistence exclusion |
+| Production registry | Passed | 47 deterministic production rules |
+| Final Phase 12–13 backend suite | Passed | `go test ./...`, vet, clean gofmt, module verification, API/migrate builds, and `govulncheck` with no vulnerabilities |
+| Final Phase 12–13 frontend suite | Passed | Prettier, ESLint, typecheck, Vitest 10/10, build, and npm audit with 0 vulnerabilities |
+| Final Phase 12–13 Compose checks | Passed | Compose configuration and image builds passed |
+| Final Phase 12–13 Gitleaks | Passed via Docker | Six commits scanned; no leaks; local executable unavailable |
+| Final IDE lint | Passed | No diagnostics |
+| Final `git diff --check` | Passed with warnings | No whitespace errors; LF/CRLF warnings only |
+| Phase 13 AI security review SR-026-05 | Passed | No critical, high, or medium defect identified; not represented as human review |
 
 ### Checks not run
 
 - Hosted GitHub Actions: not run because no remote exists.
 - Container vulnerability scan: not configured in baseline CI and not run locally.
 - End-to-end browser automation: not configured; the scan workflow was exercised through the live API and covered by React integration tests.
-- Phase 11 `govulncheck`: not rerun successfully; remains blocked from the
-  baseline Windows sandbox attempt and must be rerun in a suitable environment.
+- Phase 14 PostgreSQL-backed migration/repository tests, Compose image builds,
+  and Docker Gitleaks: Docker Desktop was not running and
+  `WEBGUARD_TEST_DATABASE_URL` was not configured.
+- PostgreSQL integration tests: skipped because
+  `WEBGUARD_TEST_DATABASE_URL` was not configured.
 
 ## 10. Dependencies and Configuration
 
@@ -354,45 +477,56 @@ dependency details are not returned.
 
 - npm prints `Unknown env config "devdir"` on this workstation. The setting is outside this repository and did not affect checks.
 - The first npm install stalled and a native optional dependency was temporarily corrupt; a diagnostic reinstall corrected it and platform-neutral container installation passed.
-- `SR-015` and `SR-025` are marked Implemented, not Verified, because hosted CI and human review evidence do not exist yet.
-- `SR-018` and `SR-019` are marked Implemented, not Verified, because hosted CI and human review evidence do not exist yet.
-- `SR-001`, `SR-003`, and `SR-017` are marked Implemented, not Verified; SR-001 requires manual authorisation-control review and hosted CI has not run.
-- `SR-004` now has destination-integration evidence but remains Implemented because human review is pending.
-- The prerequisite human review of the Phase 5–6 networking baseline was
-  confirmed before this session. New Phase 7–8 controls remain Implemented, not
-  Verified, pending manual review of this diff and hosted CI evidence.
+- `SR-015` and `SR-025` are marked Implemented, not Verified, because hosted CI
+  and other documented verification evidence do not exist yet.
+- `SR-018` and `SR-019` are marked Implemented, not Verified, despite completed
+  human review because hosted CI and other evidence gaps remain.
+- `SR-001`, `SR-003`, and `SR-017` are marked Implemented, not Verified; their
+  implemented Phase 1–11 scope was manually reviewed, but hosted CI has not run.
+- `SR-004` has destination-integration and completed human-review evidence but
+  remains Implemented because other verification gaps remain.
+- Human review of the Phase 5–6 networking baseline and the Phase 7–8 controls
+  is complete. The controls remain Implemented, not automatically Verified,
+  where hosted CI or other evidence is outstanding.
 - `SR-006`, `SR-007`, and `SR-024` now have redirect, deadline, cancellation,
   failure-isolation, and process-local concurrency evidence.
 - Authentication, tenant isolation, shared/distributed concurrency, and
   rate-limiting controls remain deferred or planned for later phases.
-- Phase 11 controls remain Implemented or Ongoing, not Verified or Mitigated,
-  because human review is pending.
+- All implemented work through Phase 11 was manually reviewed on 2026-07-20.
+  Phases 12–13 have implementation, local verification, and separate Phase 13
+  AI-review evidence, but no additional human-review or hosted-CI claim.
+  Controls remain Implemented or Ongoing, not automatically Verified
+  or Mitigated, because hosted CI, tooling, product-scope, deployment, and other
+  documented evidence gaps remain.
+- Phase 14 has implementation, local Go/frontend verification, and AI-assisted
+  review SR-026-07. It has no completed human review, hosted-CI result, or
+  PostgreSQL-backed migration 5 execution evidence.
 - CSP findings are defence-in-depth configuration signals that can require
   context and may produce false positives or negatives; they do not prove XSS
   or exploitability. Reports and SR-022 report generation do not exist.
-- Hosted CI has not run. Phase 11 Gitleaks passed, but `govulncheck` was not
-  rerun successfully and remains blocked from the baseline Windows sandbox
-  attempt.
-- Baseline commit for Phase 11 is `786e543`; no commit was created.
+- Hosted CI has not run. Final `govulncheck` passed with no vulnerabilities,
+  superseding the earlier Phase 12 blocked checkpoint.
+- Baseline commit for Phase 11 is `786e543`; completed Phase 11 was committed as
+  `dbe4857`.
 
 ## 12. Blockers and Incomplete Work
 
-No Phase 11 implementation blocker remains. Human review and hosted CI are
-pending, and `govulncheck` remains blocked from the baseline Windows sandbox
-attempt. Phase 12 is planned but not assigned; the stop-at-phase-boundary rule
-remains in force. The material release boundary is operational:
+Phases 12–14 and Milestone 5 are complete. Hosted CI is pending. Migration 5
+and its repository integration tests are implemented but were not executed
+against PostgreSQL because Docker Desktop was unavailable. The material release
+boundary remains operational:
 without authentication and tenant controls, this build must remain loopback-only
 and must not be deployed publicly or on a shared network.
 
 ## 13. Recommended Next Actions
 
-1. Obtain explicit assignment before beginning planned Phase 12.
-2. Complete human review of the Phase 11 CSP parser and rules using review
-   SR-026-03, together with outstanding earlier-phase review.
-3. Rerun `govulncheck` in an environment not blocked by the Windows sandbox and
-   run hosted CI when a remote is available; add container vulnerability
-   scanning before release.
-4. Review and commit the completed work only if explicitly requested.
+1. Stop at Phase 15 until it is explicitly assigned.
+2. Run migration 5 and the conditional PostgreSQL suite when Docker or
+   `WEBGUARD_TEST_DATABASE_URL` is available; rerun Compose image builds and
+   Docker Gitleaks.
+3. Run hosted CI and add container vulnerability scanning before release.
+4. Complete human review of Phases 12–14 and commit only if explicitly
+   requested.
 
 ## 14. Useful Commands
 
@@ -434,8 +568,13 @@ npm run build
 | Scan migration | `backend/migrations/00002_create_scans.sql` | Scan and HTTP transaction schema |
 | Finding domain | `backend/internal/findings/` | Bounded/redacted finding model and tests |
 | CSP parser | `backend/internal/csp/` | Bounded deterministic enforced/report-only policy parsing and diagnostics |
-| Rules engine | `backend/internal/rules/` | Versioned registry, deterministic executor, ten Phase 10 rules plus 13 CSP rules, and tests |
+| Cookie parser | `backend/internal/cookie/` | Bounded value-free `Set-Cookie` observations |
+| CORS prober | `backend/internal/scanner/cors/` | Two bounded credential-free final-URL probes with per-request validation |
+| TLS certificate model | `backend/internal/certificate/` | Bounded leaf metadata and stable verified/failure observations |
+| Rules engine | `backend/internal/rules/` | Versioned registry, deterministic executor, 47 production rules, and tests |
 | Findings migration | `backend/migrations/00003_create_findings.sql` | Constrained immutable finding schema |
+| Finding identity migration | `backend/migrations/00004_allow_multiple_rule_findings.sql` | Allows distinct same-titled rule observations while preserving sequence identity |
+| TLS observation migration | `backend/migrations/00005_create_tls_certificate_observations.sql` | Constrained immutable per-scan leaf-certificate metadata |
 | Findings API | `backend/internal/api/scans.go`, `backend/internal/api/router.go` | Ordered persisted findings retrieval and safe errors |
 | Frontend workflow | `frontend/src/App.tsx`, `frontend/src/features/targets/`, `frontend/src/features/scans/` | Targets, scan actions, transactions, and safe finding display |
 | Local environment | `docker-compose.yml` | Migration-gated local service stack |
@@ -461,6 +600,9 @@ npm run build
 - [x] Phase 9 rules engine, findings, migration 3, and review evidence
 - [x] Phase 10 production rules, findings API/UI, validation, and review evidence
 - [x] Phase 11 CSP parser, 13 rules, validation, and review evidence
+- [x] Phase 12 cookie parser, ten rules, redaction/persistence boundaries, and local test evidence
+- [x] Phase 13 CORS prober, seven contextual rules, non-persistence, and final verification evidence
+- [x] Phase 14 TLS observation model, seven rules, migration 5, local verification, and AI review evidence
 
 ## 17. Final Checklist
 
@@ -471,5 +613,9 @@ npm run build
 - [x] Security-sensitive decisions documented
 - [x] No known secrets or sensitive target data added
 - [x] Normal human-review and stop-at-phase-boundary rules preserved
-- [x] Phase 12 recorded as planned but not assigned
+- [x] Human review of implemented Phases 1–11 recorded complete
+- [x] Phase 12 recorded complete
+- [x] Phase 13 and Milestone 5 recorded complete
+- [x] Phase 14 recorded complete
+- [x] Phase 15 recorded next and not assigned
 - [x] No commit created

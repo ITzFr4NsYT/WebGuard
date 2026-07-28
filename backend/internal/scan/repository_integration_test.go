@@ -2,16 +2,20 @@ package scan
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/netip"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/webguard-auditor/webguard-auditor/backend/internal/certificate"
+	"github.com/webguard-auditor/webguard-auditor/backend/internal/cookie"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/database"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/findings"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/rules"
@@ -35,7 +39,7 @@ func TestScanRepositoryIntegration(t *testing.T) {
 	}
 	defer pool.Close()
 
-	for _, table := range []string{"scans", "http_transactions", "findings"} {
+	for _, table := range []string{"scans", "http_transactions", "findings", "tls_certificate_observations"} {
 		var name pgtype.Text
 		if err := pool.QueryRow(ctx, "SELECT to_regclass($1)::text", "public."+table).Scan(&name); err != nil {
 			t.Fatalf("inspect %s migration: %v", table, err)
@@ -83,17 +87,48 @@ func TestScanRepositoryIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create production rule executor: %v", err)
 	}
+	const cookieSentinel = "COOKIE_REPOSITORY_SENTINEL_f09c"
+	observedAt := time.Now().UTC().Truncate(time.Microsecond)
+	tlsObservation := certificate.Observation{
+		Sequence: 0, SourceURL: finalURL,
+		Subject: "CN=other.example", Issuer: "CN=other.example", SerialNumber: "2A",
+		NotBefore: observedAt.Add(-time.Hour), NotAfter: observedAt.Add(24 * time.Hour),
+		DNSNames: []string{"other.example"}, SignatureAlgorithm: "SHA256-RSA",
+		PublicKeyAlgorithm: "RSA", PublicKeyBits: 2048,
+		HostnameVerified: true, ChainVerified: false, SelfSigned: true,
+		VerificationStatus:        certificate.StatusFailed,
+		VerificationErrorCategory: certificate.ErrorUntrustedChain,
+		ObservedAt:                observedAt,
+	}
 	productionFindings, err := executor.Execute(ctx, rules.EvaluationContext{
-		InitialURL: targetItem.NormalisedURL,
-		FinalURL:   finalURL,
+		InitialURL:              targetItem.NormalisedURL,
+		FinalURL:                finalURL,
+		CertificateObservations: []certificate.Observation{tlsObservation},
 		Transactions: []rules.Transaction{{
 			Sequence: 0, RequestURL: finalURL, Method: http.MethodGet,
 			ResponseStatus: http.StatusFound, ResponseHeaders: http.Header{},
+			Cookies: cookie.ParseAll([]string{
+				"session=" + cookieSentinel + "; Domain=example.com; HttpOnly; SameSite=Lax",
+				"auth=" + cookieSentinel + "; Domain=example.com; HttpOnly; SameSite=Lax",
+			}, finalURL+"?private=removed#fragment"),
 			TLSUsed: true,
 		}},
 	})
 	if err != nil || len(productionFindings) < 2 {
 		t.Fatalf("execute production rules: findings=%d error=%v", len(productionFindings), err)
+	}
+	var broadDomainFindings int
+	for _, finding := range productionFindings {
+		if finding.RuleID == "cookie.broad_domain" {
+			broadDomainFindings++
+		}
+	}
+	if broadDomainFindings != 2 {
+		t.Fatalf("cookie.broad_domain findings = %d, want 2", broadDomainFindings)
+	}
+	encodedProductionFindings, err := json.Marshal(productionFindings)
+	if err != nil || strings.Contains(string(encodedProductionFindings), cookieSentinel) {
+		t.Fatalf("cookie value reached production findings: %s, %v", encodedProductionFindings, err)
 	}
 	outcome := Outcome{
 		Status:          StatusFailed,
@@ -117,7 +152,8 @@ func TestScanRepositoryIntegration(t *testing.T) {
 				CrossHost:         true,
 			},
 		},
-		Findings: productionFindings,
+		Certificates: []certificate.Observation{tlsObservation},
+		Findings:     productionFindings,
 	}
 	if err := repository.Finish(ctx, created.ID, outcome); err != nil {
 		t.Fatalf("Finish() error = %v", err)
@@ -156,6 +192,29 @@ func TestScanRepositoryIntegration(t *testing.T) {
 		transaction.Duration != time.Millisecond || !transaction.TLSUsed || !transaction.CrossHost {
 		t.Fatalf("transaction = %#v", transaction)
 	}
+	storedCertificates, err := repository.ListCertificateObservations(ctx, created.PublicID)
+	if err != nil {
+		t.Fatalf("ListCertificateObservations() error = %v", err)
+	}
+	if len(storedCertificates) != 1 {
+		t.Fatalf("TLS certificate observations = %#v", storedCertificates)
+	}
+	storedCertificate := storedCertificates[0]
+	if storedCertificate.PublicID == uuid.Nil || storedCertificate.ScanID != created.ID ||
+		storedCertificate.Sequence != 0 || storedCertificate.SourceURL != finalURL ||
+		storedCertificate.Subject != tlsObservation.Subject ||
+		storedCertificate.DNSNames[0] != "other.example" ||
+		storedCertificate.VerificationErrorCategory != certificate.ErrorUntrustedChain ||
+		!storedCertificate.SelfSigned || storedCertificate.CreatedAt.IsZero() {
+		t.Fatalf("stored TLS certificate observation = %#v", storedCertificate)
+	}
+	if _, err := pool.Exec(
+		ctx,
+		`UPDATE tls_certificate_observations SET subject = 'changed' WHERE scan_id = $1`,
+		created.ID,
+	); err == nil {
+		t.Fatal("historical TLS certificate observation was mutable")
+	}
 	storedFindings, err := repository.ListFindings(ctx, created.PublicID)
 	if err != nil {
 		t.Fatalf("ListFindings() error = %v", err)
@@ -170,6 +229,10 @@ func TestScanRepositoryIntegration(t *testing.T) {
 			stored.AffectedURL != finalURL || stored.CreatedAt.IsZero() {
 			t.Fatalf("stored finding %d = %#v, want %#v", index, stored, expected)
 		}
+	}
+	encodedStoredFindings, err := json.Marshal(storedFindings)
+	if err != nil || strings.Contains(string(encodedStoredFindings), cookieSentinel) {
+		t.Fatalf("cookie value reached repository output: %s, %v", encodedStoredFindings, err)
 	}
 	if _, err := pool.Exec(ctx, `UPDATE findings SET title = 'changed' WHERE scan_id = $1`, created.ID); err == nil {
 		t.Fatal("historical finding was mutable")
@@ -214,6 +277,12 @@ func TestScanRepositoryIntegration(t *testing.T) {
 		}
 		if _, err := repository.ListTransactions(ctx, uuid.Nil); !errors.Is(err, ErrInvalid) {
 			t.Fatalf("ListTransactions(nil) error = %v, want ErrInvalid", err)
+		}
+		if _, err := repository.ListCertificateObservations(ctx, uuid.Nil); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("ListCertificateObservations(nil) error = %v, want ErrInvalid", err)
+		}
+		if _, err := repository.ListCertificateObservations(ctx, uuid.New()); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("ListCertificateObservations(unknown) error = %v, want ErrNotFound", err)
 		}
 		if _, err := repository.ListFindings(ctx, uuid.Nil); !errors.Is(err, ErrInvalid) {
 			t.Fatalf("ListFindings(nil) error = %v, want ErrInvalid", err)
@@ -276,7 +345,8 @@ func TestScanRepositoryIntegration(t *testing.T) {
 				ResponseStatus: http.StatusOK, ResponseHeaders: http.Header{},
 				ResponseTimestamp: time.Now().UTC(),
 			}},
-			Findings: []findings.Finding{duplicate, duplicate},
+			Certificates: []certificate.Observation{tlsObservation, tlsObservation},
+			Findings:     []findings.Finding{duplicate, duplicate},
 		}
 		if err := repository.Finish(ctx, pending.ID, badOutcome); err == nil {
 			t.Fatal("Finish() accepted duplicate findings")
@@ -285,22 +355,24 @@ func TestScanRepositoryIntegration(t *testing.T) {
 		if err != nil {
 			t.Fatalf("retrieve pending scan: %v", err)
 		}
-		var transactionCount, findingCount int
+		var transactionCount, certificateCount, findingCount int
 		if err := pool.QueryRow(
 			ctx,
 			`SELECT
 				(SELECT count(*) FROM http_transactions WHERE scan_id = $1),
+				(SELECT count(*) FROM tls_certificate_observations WHERE scan_id = $1),
 				(SELECT count(*) FROM findings WHERE scan_id = $1)`,
 			pending.ID,
-		).Scan(&transactionCount, &findingCount); err != nil {
+		).Scan(&transactionCount, &certificateCount, &findingCount); err != nil {
 			t.Fatalf("count rolled-back rows: %v", err)
 		}
 		if stillRunning.Status != StatusRunning || stillRunning.CompletedAt != nil ||
-			transactionCount != 0 || findingCount != 0 {
+			transactionCount != 0 || certificateCount != 0 || findingCount != 0 {
 			t.Fatalf(
-				"atomic rollback failed: scan=%#v transactions=%d findings=%d",
+				"atomic rollback failed: scan=%#v transactions=%d certificates=%d findings=%d",
 				stillRunning,
 				transactionCount,
+				certificateCount,
 				findingCount,
 			)
 		}

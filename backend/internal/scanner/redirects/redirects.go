@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/webguard-auditor/webguard-auditor/backend/internal/certificate"
+	"github.com/webguard-auditor/webguard-auditor/backend/internal/cookie"
 	scannerhttp "github.com/webguard-auditor/webguard-auditor/backend/internal/scanner/httpclient"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/scanner/validation"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/target"
@@ -71,6 +73,7 @@ type Hop struct {
 	ResolvedIP       netip.Addr
 	StatusCode       int
 	Headers          http.Header
+	Cookies          []cookie.Observation
 	RedirectLocation string
 	Duration         time.Duration
 	ResponseTime     time.Time
@@ -80,8 +83,9 @@ type Hop struct {
 }
 
 type Chain struct {
-	Hops     []Hop
-	FinalURL string
+	Hops                    []Hop
+	FinalURL                string
+	CertificateObservations []certificate.Observation
 }
 
 type destinationValidator interface {
@@ -135,19 +139,29 @@ func (follower *Follower) Follow(ctx context.Context, method, rawURL string) (Ch
 			return chain, &RedirectError{Code: ErrorDestination, cause: err}
 		}
 		result, err := follower.client.Do(ctx, method, current.Normalised, destination)
+		if result.TLSObservation != nil &&
+			len(chain.CertificateObservations) < certificate.MaxObservations {
+			observation := *result.TLSObservation
+			observation.Sequence = len(chain.Hops)
+			observation.DNSNames = append([]string(nil), result.TLSObservation.DNSNames...)
+			chain.CertificateObservations = append(chain.CertificateObservations, observation)
+		}
 		if err != nil {
 			return chain, requestRedirectError(err)
 		}
 
 		parsedCurrent, _ := url.Parse(current.Normalised)
 		location := result.Header.Get("Location")
+		cookies := cookie.ParseAll(result.Header.Values("Set-Cookie"), current.Normalised)
+		headers := RedactHeaders(result.Header)
 		hop := Hop{
 			Sequence:         len(chain.Hops),
 			RequestURL:       current.Normalised,
 			Method:           method,
 			ResolvedIP:       result.ConnectedAddress,
 			StatusCode:       result.StatusCode,
-			Headers:          RedactHeaders(result.Header),
+			Headers:          headers,
+			Cookies:          cookies,
 			RedirectLocation: sanitiseLocation(location),
 			Duration:         result.Duration,
 			ResponseTime:     result.ResponseTime,

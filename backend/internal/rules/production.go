@@ -54,6 +54,9 @@ func ProductionRules() []Rule {
 		newXPoweredByDisclosureRule(),
 	}
 	result = append(result, cspProductionRules()...)
+	result = append(result, cookieProductionRules()...)
+	result = append(result, corsProductionRules()...)
+	result = append(result, tlsProductionRules()...)
 	slices.SortFunc(result, func(left, right Rule) int {
 		return strings.Compare(left.Metadata().ID, right.Metadata().ID)
 	})

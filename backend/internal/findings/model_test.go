@@ -1,6 +1,7 @@
 package findings
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -23,6 +24,33 @@ func TestNewSanitisesBoundedFinding(t *testing.T) {
 	}
 	if len(item.References) != 1 || item.References[0] != "https://owasp.org/reference" {
 		t.Fatalf("references = %#v", item.References)
+	}
+}
+
+func TestNewRedactsCookieValueAtFindingBoundary(t *testing.T) {
+	const sentinel = "COOKIE_FINDING_SENTINEL_b61a"
+	draft := validDraft()
+	draft.Evidence = map[string]string{
+		"set_cookie":   "session=" + sentinel,
+		"name":         "session",
+		"source_url":   "https://example.com/path",
+		"secure":       "false",
+		"http_only":    "true",
+		"same_site":    "lax",
+		"path_scope":   "/",
+		"domain_scope": "host-only",
+	}
+	item, err := New("cookie.missing_secure", "1.0.0", draft)
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	encoded, err := json.Marshal(item)
+	if err != nil {
+		t.Fatalf("marshal finding: %v", err)
+	}
+	if strings.Contains(string(encoded), sentinel) || item.Evidence["set_cookie"] != "[REDACTED]" ||
+		item.Evidence["source_url"] != "https://example.com/path" {
+		t.Fatalf("finding boundary did not redact cookie value safely: %s", encoded)
 	}
 }
 

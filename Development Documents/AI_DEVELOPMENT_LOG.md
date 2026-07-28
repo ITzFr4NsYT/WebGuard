@@ -13,8 +13,8 @@ configuration templates, and foundation documentation.
 
 ## Human verification
 
-Human review is pending. The implementation has not been treated as manually
-reviewed or released.
+Human review of the implemented Phase 1 scope was completed on 2026-07-20. This
+records subsequent manual review and does not imply release approval.
 
 ## Problems identified
 
@@ -76,8 +76,9 @@ migration service and PostgreSQL-backed CI coverage.
 
 ### Human verification
 
-Human review is pending. SR-018 and SR-019 are recorded as Implemented, not
-Verified, and hosted CI has not run.
+Human review of the implemented Phase 2 scope was completed on 2026-07-20.
+SR-018 and SR-019 remain Implemented, not automatically Verified, because
+hosted CI and other documented verification evidence remain outstanding.
 
 ### Security decisions
 
@@ -138,9 +139,10 @@ database tests. Updated the environment template and Phase 3 documentation.
 
 ### Human verification
 
-Human review is pending. SR-001, SR-003, and SR-017 are recorded as Implemented,
-not Verified. Authorisation requires manual review evidence before SR-001 can be
-marked Verified, and hosted CI has not run.
+Human review of the implemented Phase 3 scope, including the authorisation
+control, was completed on 2026-07-20. SR-001, SR-003, and SR-017 remain
+Implemented, not automatically Verified, because hosted CI and other documented
+verification evidence remain outstanding.
 
 ### Security decisions
 
@@ -207,8 +209,10 @@ address tests.
 
 ### Human verification
 
-Human review is pending. SR-004 is recorded as Implemented, not Verified.
-Destination integration and DNS behavior remain Phase 5 work.
+Human review of the implemented Phase 4 scope was completed on 2026-07-20.
+SR-004 remains Implemented, not automatically Verified. At this phase boundary,
+destination integration and DNS behavior remained Phase 5 work; those later
+implemented controls were also manually reviewed.
 
 ### Security decisions
 
@@ -285,9 +289,10 @@ retains the canonical hostname separately from validated IP candidates.
 
 ### Human verification
 
-Human review is pending. SR-005 is recorded as In progress because Phase 6 must
-prove that the outbound transport dials a validated candidate without a second
-DNS lookup. No HTTP connection exists in this phase.
+Human review of the implemented Phase 5 scope was completed on 2026-07-20. At
+this phase boundary SR-005 remained In progress because Phase 6 still had to
+prove that the outbound transport dialled a validated candidate without a
+second DNS lookup. That later evidence and its human review are now recorded.
 
 ### Security decisions
 
@@ -338,9 +343,9 @@ DNS lookup. No HTTP connection exists in this phase.
   `go mod verify`, and `govulncheck`: passed
 - Static scanner review found the intended resolver and no HTTP client, dialer,
   TLS transport, or public scan integration
-- Separate review SR-005-01 found no critical, high, or medium issues; residual
-  Phase 6 pinning and human-review requirements are recorded in
-  `SECURITY_REVIEW.md`
+- Separate review SR-005-01 found no critical, high, or medium issues; the
+  then-residual Phase 6 pinning requirement and subsequent completed human
+  review are recorded in `SECURITY_REVIEW.md`
 - IDE diagnostics reported no errors in the changed scanner packages
 
 ---
@@ -363,10 +368,12 @@ Compose, the environment template, and documentation.
 
 ### Human verification
 
-Human review is pending. A separate AI-assisted security review found no
-critical, high, or medium issues. SR-005, SR-008, SR-009, and SR-010 are
-Implemented rather than Verified. SR-007 and SR-024 remain In progress because
-redirect limits and scan-level concurrency belong to later phases.
+Human review of the implemented Phase 6 scope was completed on 2026-07-20. A
+separate AI-assisted security review found no critical, high, or medium issues.
+SR-005, SR-008, SR-009, and SR-010 remain Implemented rather than automatically
+Verified because other evidence gaps remain. At this phase boundary SR-007 and
+SR-024 remained In progress because redirect limits and scan-level concurrency
+belonged to later phases.
 
 ### Security decisions
 
@@ -445,9 +452,9 @@ routes, scanner dependency wiring, and the scan results frontend.
 
 The prerequisite Phase 5–6 networking review was confirmed complete before
 work began. A separate AI-assisted review of the Phase 7–8 diff found no
-medium, high, or critical issues. Manual review of this new diff and hosted CI
-remain pending, so security-sensitive controls are recorded as Implemented
-rather than Verified.
+medium, high, or critical issues. Human review of the implemented Phase 7–8
+scope was completed on 2026-07-20. Hosted CI remains pending, so affected
+security-sensitive controls are not automatically promoted to Verified.
 
 ### Security decisions
 
@@ -522,12 +529,12 @@ safely but produces no findings until a later phase registers real rules.
 
 ### Human verification
 
-Human review is pending. Phase 9 controls are recorded as Implemented or
-Ongoing, not Verified or Mitigated. The AI-assisted review in
-`SECURITY_REVIEW.md` is not a substitute for human review. The normal
-transition gated Phase 10 to a new explicitly assigned session after review;
-Phase 10 subsequently proceeded under explicit user override, which did not
-satisfy that review requirement.
+Human review of the implemented Phase 9 scope was completed on 2026-07-20.
+Phase 9 controls remain Implemented or Ongoing, not automatically Verified or
+Mitigated, because other documented evidence and product-scope gaps remain.
+The AI-assisted review in `SECURITY_REVIEW.md` remains separately identified;
+the later manual review is the human-review evidence. Historically, Phase 10
+proceeded under explicit user override before that human review was recorded.
 
 ### Security decisions
 
@@ -604,10 +611,12 @@ finding-markup states.
 
 ### Human verification
 
-Human review is pending. Phase 10 controls remain Implemented or Ongoing, not
-Verified or Mitigated. AI-assisted review record SR-026-02 does not replace
-manual review. Phase 11 subsequently proceeded under explicit user override;
-that override was not review evidence and did not change the security status.
+Human review of the implemented Phase 10 scope was completed on 2026-07-20.
+Phase 10 controls remain Implemented or Ongoing, not automatically Verified or
+Mitigated, because other documented evidence and product-scope gaps remain.
+AI-assisted review record SR-026-02 remains distinct from the later manual
+review. Historically, Phase 11 proceeded under explicit user override before
+that human review was recorded.
 
 ### Security decisions
 
@@ -658,9 +667,10 @@ that override was not review evidence and did not change the security status.
 - Gitleaks: passed with no leaks.
 - `govulncheck`: not passed for Phase 10; latest baseline attempt blocked by
   Windows sandbox `Access denied`.
-- Hosted CI and human review: not completed.
+- Hosted CI: not completed. Human review was subsequently completed on
+  2026-07-20.
 - A dedicated AI-assisted security review found no medium, high, or critical
-  security defects; separate human review remains pending.
+  security defects; subsequent human review was completed on 2026-07-20.
 
 ---
 
@@ -688,13 +698,17 @@ emits at most 64 findings.
 
 ### Human verification
 
-Human review and hosted CI are pending. Phase 11 controls remain Implemented or
-Ongoing, not Verified, and linked threats remain Implemented or Ongoing, not
-Mitigated. The dedicated AI security review found no medium, high, or critical
-issues but does not replace human review.
+Human review of the implemented Phase 11 scope was completed on 2026-07-20;
+hosted CI remains pending. Phase 11 controls remain Implemented or Ongoing, not
+automatically Verified, and linked threats remain Implemented or Ongoing, not
+automatically Mitigated, because other documented evidence, tooling,
+deployment, and product-scope gaps remain. The dedicated AI security review
+found no medium, high, or critical issues and remains distinct from the later
+human review.
 
-Phase 11 is complete. Phase 12 is the next planned phase but is not assigned;
-the stop-at-phase-boundary rule remains in force.
+At the Phase 11 boundary, Phase 12 was the next planned phase but was not
+assigned; the stop-at-phase-boundary rule remained in force. The later Phase 12
+record below supersedes that historical transition state.
 
 ### Security decisions
 
@@ -738,4 +752,286 @@ the stop-at-phase-boundary rule remains in force.
 - Dedicated AI security review: no medium, high, or critical issues.
 - `govulncheck`: not passed; not rerun successfully and remains blocked from the
   baseline Windows sandbox attempt.
-- Hosted CI and human review: not completed.
+- Hosted CI: not completed. Human review was completed on 2026-07-20.
+
+---
+
+## Phase 12 — Cookie Security Analysis
+
+### Task
+
+Add bounded, deterministic `Set-Cookie` analysis without retaining, persisting,
+returning, or displaying complete cookie values.
+
+### AI contribution
+
+Added `backend/internal/cookie`, which parses each response hop's `Set-Cookie`
+fields into value-free in-memory observations. The parser retains only bounded
+cookie names, minimised source URLs, relevant attributes, expiry metadata, and
+bounded malformed/duplicate/conflict notices. It caps observations at 64,
+headers at 8192 bytes, names at 256 characters, retained attributes at 1024
+characters, and notices at 16.
+
+Registered ten cookie rules for missing Secure, HttpOnly, and SameSite;
+SameSite=None without Secure; explicit broad Domain; root Path; __Secure- and
+__Host- prefix violations; conflicting same-name scope; and long-lived
+sensitive-looking cookies. Findings are deterministic and capped at 64 per
+rule.
+
+Cookie metadata is extracted before headers are redacted, then passed through a
+deep-cloned rule-only context for every hop. Raw `Set-Cookie` values are
+redacted before transaction persistence. Cookie observations are not part of
+the persisted scan outcome; only validated, bounded, value-free findings use
+the existing atomic findings persistence, API, and generic findings UI.
+
+### Human verification and transition
+
+This historical checkpoint records implementation and the exact local tests
+then reported. It does not promote SR-014 or SR-019 to Verified or TM-009 to
+Mitigated beyond the available evidence. Phase 12 was complete, and the user
+explicitly authorised a same-session transition to Phase 13. The later Phase 13
+record supersedes this checkpoint's then-current assignment state.
+
+### Security decisions
+
+- Cookie values and unrecognised attribute values are discarded during parsing,
+  not merely hidden at display time.
+- Parsing occurs at every redirect and final response hop.
+- Source URLs omit credentials, query strings, and fragments.
+- `Set-Cookie` is redacted before persistence; observations exist only in
+  memory for rule evaluation and only findings are persisted.
+- Sensitive-cookie lifetime findings use bounded name heuristics with medium
+  confidence and do not assert that every matching name is authentication data.
+- The generic findings UI is reused and tested; no cookie-specific rendering
+  path was introduced.
+- The Phase 12 evidence links SR-014, SR-019, and TM-009.
+
+### Tests and evidence
+
+- Backend `go test ./...`: passed.
+- Frontend Vitest: passed, 10/10 tests.
+- The frontend test covers a cookie-category finding and redacted evidence in
+  the generic findings component without exposing a sentinel cookie value.
+- `TestScanRepositoryIntegration` is conditional on
+  `WEBGUARD_TEST_DATABASE_URL`; without that variable it is skipped, so this
+  checkpoint does not claim a new PostgreSQL-backed pass.
+- Hosted CI: not run.
+- `govulncheck`: not rerun; it remains blocked from the documented Windows
+  sandbox attempt.
+- No commit was created.
+
+The final Phase 12–13 verification below supersedes this checkpoint's earlier
+`govulncheck` block. The Phase 12 implementation and status limits otherwise
+remain as recorded.
+
+---
+
+## Phase 13 — Controlled CORS Analysis
+
+### Task
+
+Add bounded, credential-free final-URL CORS observations and contextual rules
+without following redirects, persisting probe transactions, or claiming
+authenticated-route coverage.
+
+### AI contribution
+
+Extended the strict pinned HTTP client with controlled GET/HEAD/OPTIONS request
+options and an allowlist of CORS request headers. Added a prober that makes
+exactly two requests to the successful baseline scan's final canonical URL:
+`GET` with `Origin: https://attacker.invalid`, then `OPTIONS` with that origin,
+`Access-Control-Request-Method: GET`, and
+`Access-Control-Request-Headers: Content-Type`.
+
+The destination is validated independently immediately before each request.
+The existing transport does not inherit proxies or follow redirects and retains
+its TLS, timeout, header, and body bounds. The probes send no cookies,
+authorization, or proxy credentials. They retain at most two responses and only
+bounded status plus relevant CORS, `Vary`, and content-type metadata; bodies,
+arbitrary headers, and raw errors are discarded.
+
+Added seven contextual rules for wildcard origin, attacker-origin reflection,
+credentials, missing `Vary: Origin`, broad methods, broad headers, and
+inconsistent preflight behavior. The production registry now contains 40
+rules. Findings explain the exact credential-free probe and its route-specific,
+unauthenticated limits. Wildcard alone is informational and no CORS rule emits
+Critical severity.
+
+### Security review
+
+A separate AI-assisted Phase 13 security review is recorded as SR-026-05. It
+found no critical, high, or medium security defect in the reviewed scope. This
+is not represented as a completed human review. SR-002 and relevant
+trust-boundary controls remain Implemented rather than Verified, and linked
+threats remain Implemented or Partially Mitigated rather than Mitigated where
+hosted, human-review, deployment, authentication, or route-coverage evidence
+remains incomplete.
+
+### Security decisions
+
+- Probes run only after a successful baseline scan and only against its final
+  canonical URL.
+- Each probe re-runs destination validation; automatic redirects remain
+  disabled.
+- Probe observations are cloned into rule evaluation only and are absent from
+  the persisted scan outcome and `http_transactions`.
+- Probe failure is optional analysis failure and does not turn a successful
+  baseline scan into a failed or exploitative scan.
+- Results are bounded, contextual signals; CORS behavior may differ by route,
+  origin, method, and authentication state.
+- The user explicitly authorised the same-session Phase 12-to-13 transition.
+
+### Tests and final evidence
+
+- Prober tests prove exactly two credential-free requests, per-request
+  validation, fixed headers, final-URL use, metadata bounds, secret/body
+  exclusion, partial/unavailable handling, panic recovery, cancellation, and
+  clone isolation.
+- Service tests prove rule-only transfer, no persistence, optional failure,
+  baseline-failure skip, and cancellation.
+- Rule tests cover all seven rules, public wildcard context, credentialed
+  reflection, wildcard-plus-credentials browser rejection, missing `Vary`,
+  inconsistent preflight, hostile input, determinism, cancellation, and no
+  Critical severity.
+- `go test ./...`, `go vet ./...`, clean `gofmt -l .`, `go mod verify`, and API
+  and migrate builds: passed.
+- Frontend Prettier, ESLint, typecheck, Vitest 10/10, build, and `npm audit`:
+  passed; audit reported 0 vulnerabilities.
+- Docker Compose configuration and image builds: passed.
+- `govulncheck`: passed with no vulnerabilities, superseding the earlier
+  Windows sandbox block.
+- Local Gitleaks executable: unavailable. Docker Gitleaks: passed across six
+  commits with no leaks.
+- IDE lints: clean.
+- `git diff --check`: clean aside from LF/CRLF warnings.
+- `WEBGUARD_TEST_DATABASE_URL` was not configured; conditional PostgreSQL
+  integration tests skipped.
+- Hosted CI: not run.
+- No commit was created.
+
+### Completion and transition
+
+Phases 12 and 13 and Milestone 5 are complete. Phase 14 is next but not
+assigned, so work stops at that boundary.
+
+---
+
+## Post-Phase 13 corrective maintenance — duplicate finding persistence
+
+**Date:** 2026-07-20
+**Scope:** Correct a production-discovered persistence failure without starting
+Phase 14.
+
+### Problem and cause
+
+An authorised live scan emitted multiple `cookie.broad_domain` findings for
+distinct cookies with the same rule, version, affected URL, and title. The
+`findings_result_unique` database constraint rejected the second row, rolled
+back atomic scan completion, and left the previously created scan row in
+`running` state.
+
+### Correction
+
+- Added migration `00004_allow_multiple_rule_findings.sql` to remove the
+  over-restrictive result-identity constraint. The existing
+  `(scan_id, sequence)` uniqueness constraint remains the stable per-scan
+  finding identity.
+- Extended `TestScanRepositoryIntegration` with two distinct cookies that
+  intentionally produce same-titled `cookie.broad_domain` findings.
+- Applied migration 4 through Compose.
+- Deleted the two stale `running` scan rows at the user's explicit request.
+- Retried the authorised target scan; it completed in under one second with
+  HTTP 200 and persisted its findings.
+
+### Verification
+
+- `go test ./...`: passed.
+- PostgreSQL-backed `TestScanRepositoryIntegration` on a disposable database:
+  passed with migrations 1–4.
+- Compose rebuild and migration: passed; services healthy.
+- End-to-end authorised scan: completed successfully.
+- No commit was created.
+
+---
+
+## Phase 14 — TLS Certificate Analysis
+
+### Task
+
+Collect, bound, persist, and evaluate basic TLS leaf-certificate metadata
+without adding requests, weakening certificate verification, or beginning the
+Phase 15 results interface.
+
+### AI contribution
+
+Added `internal/certificate` with deterministic leaf-certificate extraction
+from successful verified connection state and Go's typed TLS/X.509 verification
+errors. Integrated observations into the existing HTTP result, redirect chain,
+scan outcome, cloned rule context, and atomic repository completion path.
+
+Added migration 5 for constrained immutable TLS observation rows and seven
+production rules covering expired and not-yet-valid certificates, hostname
+mismatch, untrusted chains, self-signed leaf certificates, expiry within 30
+days, and reliably detectable weak signature/RSA parameters. The registry now
+contains 47 rules.
+
+### Security decisions
+
+- TLS verification remains enabled with the preserved hostname, system roots,
+  TLS 1.2 minimum, pinned dialing, and no insecure configuration option.
+- Phase 14 makes no independent TLS connection or retry. It observes only the
+  existing HTTPS attempt, including typed verification failures.
+- Only bounded leaf metadata is retained. Raw DER, raw errors, chain
+  certificates, OCSP, SCTs, queries, and control characters are excluded.
+- At most six observations are retained, matching the maximum initial request
+  plus five redirects.
+- Validity decisions use the observation timestamp. Approaching expiry is
+  fixed at 30 days.
+- Weak cryptography findings are restricted to MD2, MD5, or SHA-1 certificate
+  signatures and RSA keys below 2048 bits; this is not a complete TLS or
+  cipher-suite assessment.
+- Self-signed certificates suppress the redundant generic untrusted-chain
+  finding while retaining the dedicated self-signed finding.
+
+### Problems and corrections
+
+- The sandbox could not initialise the default Go build/module caches; focused
+  and full Go checks were rerun with approved access to the normal caches.
+- Existing untracked Phase 12–13 Go files were reported by `gofmt -l`; they
+  were formatted before final verification.
+- Docker Desktop was not running, so migration 5 and conditional PostgreSQL
+  integration tests could not execute locally.
+- The current npm audit found transitive `brace-expansion` 5.0.7 affected by a
+  high-severity denial-of-service advisory. `npm audit fix` updated only the
+  lockfile entry to 5.0.8; the repeated audit reported zero vulnerabilities.
+
+### Tests and evidence
+
+- Runtime-generated certificate tests cover bounds, control stripping,
+  query removal, deterministic DNS-name handling, algorithms, key sizes,
+  self-signing, stable failure categories, and deep cloning.
+- HTTP-client and redirect tests cover verified success, unknown authority,
+  hostname mismatch, no observation for connection failures, every-hop
+  ordering, and failed-handshake retention.
+- TLS rule tests cover all seven rule IDs, 30-day boundaries, overlap
+  suppression, weak signatures and RSA keys, deterministic caps, and
+  cancellation.
+- Scan-service tests cover failed-handshake propagation into cloned rule
+  context and persisted outcome.
+- Conditional repository tests cover migration 5 presence, parameterised
+  persistence/retrieval, database constraints, immutability, and atomic
+  rollback, but were skipped without PostgreSQL.
+- `go test ./...`, clean `gofmt -l .`, `go mod verify`, `go vet ./...`, and
+  both command builds passed.
+- `govulncheck` reported no vulnerabilities.
+- Frontend format, lint, type-check, Vitest 10/10, build, and final audit with
+  zero vulnerabilities passed.
+- Compose configuration passed; Docker image builds, Docker Gitleaks,
+  PostgreSQL integration, hosted CI, and human review remain outstanding.
+
+### Completion and transition
+
+Phase 14 is complete at the locally verified implementation boundary.
+AI-assisted review SR-026-07 found no critical, high, or medium defect. This
+does not claim human review, hosted CI, Docker image, Gitleaks, or PostgreSQL
+verification. Phase 15 is next but not assigned, and no commit was created.

@@ -15,8 +15,8 @@ func TestProductionRulesAreDeterministicAndValid(t *testing.T) {
 	second := ProductionRules()
 	firstIDs := ruleIDs(first)
 	secondIDs := ruleIDs(second)
-	if len(firstIDs) != 23 {
-		t.Fatalf("ProductionRules() count = %d, want 23", len(firstIDs))
+	if len(firstIDs) != 47 {
+		t.Fatalf("ProductionRules() count = %d, want 47", len(firstIDs))
 	}
 	if !reflect.DeepEqual(firstIDs, secondIDs) || !slices.IsSorted(firstIDs) {
 		t.Fatalf("ProductionRules() IDs are not deterministic and sorted: %v / %v", firstIDs, secondIDs)

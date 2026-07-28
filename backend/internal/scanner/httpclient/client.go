@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/webguard-auditor/webguard-auditor/backend/internal/certificate"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/scanner/validation"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/target"
 )
@@ -29,6 +30,8 @@ const (
 )
 
 var ErrInvalidOptions = errors.New("outbound HTTP client options are invalid")
+
+const MaximumControlledHeaderValueBytes = 1024
 
 type ErrorCode string
 
@@ -87,6 +90,13 @@ type Options struct {
 	MaxResponseBodyBytes   int64
 }
 
+// RequestOptions is the strict request surface used by controlled scanner
+// probes. Only the documented methods and CORS request headers are accepted.
+type RequestOptions struct {
+	Method string
+	Header http.Header
+}
+
 type Result struct {
 	StatusCode       int
 	Header           http.Header
@@ -94,6 +104,7 @@ type Result struct {
 	ConnectedAddress netip.Addr
 	Duration         time.Duration
 	ResponseTime     time.Time
+	TLSObservation   *certificate.Observation
 }
 
 type dialContextFunc func(context.Context, string, string) (net.Conn, error)
@@ -153,11 +164,42 @@ func (client *Client) Do(
 	rawURL string,
 	destination validation.ValidatedDestination,
 ) (Result, error) {
-	if ctx == nil {
-		return Result{}, &RequestError{Code: ErrorInvalidRequest}
-	}
 	if method != http.MethodGet && method != http.MethodHead {
 		return Result{}, &RequestError{Code: ErrorMethodNotAllowed}
+	}
+	return client.do(ctx, RequestOptions{Method: method}, rawURL, destination, true)
+}
+
+// DoWithOptions performs one bounded request using a deliberately narrow
+// method and header allowlist. Like Do, it never follows redirects.
+func (client *Client) DoWithOptions(
+	ctx context.Context,
+	options RequestOptions,
+	rawURL string,
+	destination validation.ValidatedDestination,
+) (Result, error) {
+	if options.Method != http.MethodGet &&
+		options.Method != http.MethodHead &&
+		options.Method != http.MethodOptions {
+		return Result{}, &RequestError{Code: ErrorMethodNotAllowed}
+	}
+	headers, err := controlledHeaders(options.Header)
+	if err != nil {
+		return Result{}, &RequestError{Code: ErrorInvalidRequest, cause: err}
+	}
+	options.Header = headers
+	return client.do(ctx, options, rawURL, destination, false)
+}
+
+func (client *Client) do(
+	ctx context.Context,
+	options RequestOptions,
+	rawURL string,
+	destination validation.ValidatedDestination,
+	captureBody bool,
+) (Result, error) {
+	if ctx == nil {
+		return Result{}, &RequestError{Code: ErrorInvalidRequest}
 	}
 
 	snapshot := validation.ValidatedDestination{
@@ -172,11 +214,16 @@ func (client *Client) Do(
 	requestContext, cancel := context.WithTimeout(ctx, client.options.RequestTimeout)
 	defer cancel()
 
-	request, err := http.NewRequestWithContext(requestContext, method, parsed.String(), nil)
+	request, err := http.NewRequestWithContext(requestContext, options.Method, parsed.String(), nil)
 	if err != nil {
 		return Result{}, &RequestError{Code: ErrorInvalidRequest, cause: err}
 	}
 	request.Header.Set("User-Agent", UserAgent)
+	for name, values := range options.Header {
+		for _, value := range values {
+			request.Header.Add(name, value)
+		}
+	}
 
 	var connectedAddress netip.Addr
 	transport := client.transport(snapshot, port, func(address netip.Addr) {
@@ -187,23 +234,85 @@ func (client *Client) Do(
 	startedAt := time.Now()
 	response, err := transport.RoundTrip(request)
 	if err != nil {
-		return Result{}, classifyRequestError(ctx, requestContext, err)
+		result := Result{
+			ConnectedAddress: connectedAddress,
+			Duration:         time.Since(startedAt),
+			ResponseTime:     time.Now().UTC(),
+		}
+		classified := classifyRequestError(ctx, requestContext, err)
+		var requestError *RequestError
+		if parsed.Scheme == "https" &&
+			errors.As(classified, &requestError) &&
+			requestError.Code == ErrorTLS {
+			observation := certificate.FromHandshakeError(
+				snapshot.Hostname,
+				parsed.String(),
+				0,
+				result.ResponseTime,
+				err,
+			)
+			result.TLSObservation = &observation
+		}
+		return result, classified
 	}
 	defer response.Body.Close()
 
-	body, err := readBoundedBody(response.Body, client.options.MaxResponseBodyBytes)
-	if err != nil {
-		return Result{}, classifyBodyError(ctx, requestContext, err)
-	}
-
-	return Result{
+	observedAt := time.Now().UTC()
+	result := Result{
 		StatusCode:       response.StatusCode,
 		Header:           response.Header.Clone(),
-		Body:             body,
 		ConnectedAddress: connectedAddress,
-		Duration:         time.Since(startedAt),
-		ResponseTime:     time.Now().UTC(),
-	}, nil
+	}
+	if parsed.Scheme == "https" {
+		if observation, ok := certificate.FromConnectionState(
+			snapshot.Hostname,
+			parsed.String(),
+			0,
+			observedAt,
+			response.TLS,
+		); ok {
+			result.TLSObservation = &observation
+		}
+	}
+
+	var body []byte
+	if captureBody {
+		body, err = readBoundedBody(response.Body, client.options.MaxResponseBodyBytes)
+	} else {
+		err = discardBoundedBody(response.Body, client.options.MaxResponseBodyBytes)
+	}
+	result.Duration = time.Since(startedAt)
+	result.ResponseTime = time.Now().UTC()
+	if err != nil {
+		return result, classifyBodyError(ctx, requestContext, err)
+	}
+
+	result.Body = body
+	return result, nil
+}
+
+func controlledHeaders(input http.Header) (http.Header, error) {
+	result := make(http.Header, len(input))
+	for name, values := range input {
+		canonical := http.CanonicalHeaderKey(name)
+		switch canonical {
+		case "Origin", "Access-Control-Request-Method", "Access-Control-Request-Headers":
+		default:
+			return nil, errors.New("request header is not permitted")
+		}
+		if canonical == "" || len(values) != 1 {
+			return nil, errors.New("request header must have exactly one value")
+		}
+		value := values[0]
+		if value == "" || len(value) > MaximumControlledHeaderValueBytes ||
+			strings.IndexFunc(value, func(character rune) bool {
+				return character < 0x20 || character == 0x7f
+			}) >= 0 {
+			return nil, errors.New("request header value is invalid")
+		}
+		result[canonical] = []string{value}
+	}
+	return result, nil
 }
 
 func (client *Client) transport(
@@ -311,6 +420,17 @@ func readBoundedBody(body io.Reader, maximum int64) ([]byte, error) {
 		return nil, errBodyTooLarge
 	}
 	return bodyBytes, nil
+}
+
+func discardBoundedBody(body io.Reader, maximum int64) error {
+	read, err := io.Copy(io.Discard, io.LimitReader(body, maximum+1))
+	if err != nil {
+		return err
+	}
+	if read > maximum {
+		return errBodyTooLarge
+	}
+	return nil
 }
 
 func classifyRequestError(callerContext, requestContext context.Context, err error) error {

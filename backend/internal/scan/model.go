@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/webguard-auditor/webguard-auditor/backend/internal/certificate"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/findings"
 )
 
@@ -72,5 +73,6 @@ type Outcome struct {
 	ErrorCode       string
 	ErrorMessage    string
 	Transactions    []HTTPTransaction
+	Certificates    []certificate.Observation
 	Findings        []findings.Finding
 }

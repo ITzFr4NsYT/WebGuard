@@ -8,8 +8,12 @@ validation, pinned outbound HTTP, per-hop redirect revalidation, and a bounded
 local scan API with minimal transaction persistence. It includes a
 deterministic versioned rules foundation, bounded/redacted findings, and
 constrained immutable finding rows whose persistence is atomic with
-transactions and scan completion. Phase 11 adds a bounded deterministic CSP
-parser and 13 registered CSP rules to the ten Phase 10 header/transport rules.
+transactions and scan completion. Phase 11 added a bounded deterministic CSP
+parser and 13 registered CSP rules. Phase 12 adds a bounded, value-free cookie
+parser and ten registered cookie rules. Phase 13 adds a controlled final-URL
+CORS prober and seven contextual rules, bringing the production registry to 40
+rules. Phase 14 adds bounded TLS leaf-certificate observations and seven rules,
+bringing the registry to 47 rules.
 
 Production evaluates HTTPS enforcement/downgrade, HSTS
 presence/syntax/max-age, X-Content-Type-Options, Referrer-Policy,
@@ -17,7 +21,12 @@ X-Frame-Options, Server, X-Powered-By, and CSP. CSP checks cover missing
 enforcement; report-only without enforcement; missing `default-src`,
 `object-src`, `base-uri`, and `frame-ancestors`; unsafe inline/eval, wildcard,
 plain HTTP, and broad scheme sources; duplicate directives; and invalid or
-suspicious syntax. Multiple enforced and report-only headers are parsed as
+suspicious syntax. Cookie checks cover missing Secure, HttpOnly, and SameSite;
+SameSite=None without Secure; broad Domain and root Path scope; cookie-prefix
+violations; conflicting same-name scope; and long-lived sensitive-looking
+cookies. CORS checks cover wildcard origin, attacker-origin reflection,
+credentials, missing `Vary: Origin`, broad methods, broad headers, and
+inconsistent preflight behavior. Multiple enforced and report-only headers are parsed as
 separate policies; the first duplicate directive wins and a diagnostic is
 retained. Findings are retrievable and rendered as text by the frontend.
 Authentication, tenant isolation, rate limiting, and reporting are not
@@ -53,15 +62,69 @@ suite including `internal/csp`, API and migrate builds, frontend
 format/lint/type-check/9 tests/build/audit with 0 vulnerabilities, Compose
 configuration/build, Gitleaks with no leaks, and IDE lints with no diagnostics.
 A dedicated AI security review found no medium, high, or critical issues.
-`govulncheck` was not rerun successfully and remains blocked from the baseline
-Windows sandbox attempt. Human review and hosted CI remain pending; no security
-requirement is Verified and no threat is Mitigated.
+At the Phase 11 checkpoint, `govulncheck` had not rerun successfully because of
+the baseline Windows sandbox attempt; the final Phase 12–13 result below
+supersedes that historical status. Human review of all implemented work through
+Phase 11 was completed on 2026-07-20; hosted CI remains pending. Manual review completion
+does not by itself promote every security requirement to Verified or every
+threat to Mitigated while the documented hosted, tooling, deployment, and
+product-scope gaps remain.
 
 CSP parsing is capped at 16 headers per type, 8192 bytes per header, 32768 bytes
 total, 128 directives per policy, 256 tokens per directive, 1024 bytes per
 token, and 128 diagnostics, with no more than 64 findings per CSP rule. Nonces,
 hashes, URL queries, and secret-like evidence are redacted. CSP is documented
 only as defence in depth; findings do not prove XSS or exploitability.
+
+Phase 12 cookie parsing runs on every response hop and is capped at 64
+observations, 8192 bytes per header, 256 characters per name, 1024 per retained
+attribute, and 16 duplicate/conflict notices. Observations contain no cookie
+values and remain in memory only for cloned rule evaluation. Raw `Set-Cookie`
+is redacted before transaction persistence; only validated, value-free findings
+are persisted and returned through the existing generic findings path.
+
+Phase 13 issues exactly two credential-free requests to the final canonical
+URL: `GET` with `Origin: https://attacker.invalid`, then `OPTIONS` with that
+origin and fixed `Access-Control-Request-Method: GET` and
+`Access-Control-Request-Headers: Content-Type`. The destination is independently
+validated immediately before each request, the strict client follows no
+redirects, and probe failures remain optional analysis failures. Probe bodies,
+arbitrary headers, credentials, and probe transactions are not persisted.
+Only bounded status and relevant CORS metadata are cloned into rule evaluation.
+Findings explicitly state their route-specific, unauthenticated limitations.
+A wildcard by itself is informational and never critical.
+
+Phase 14 reads bounded leaf metadata from the existing verified HTTPS
+connection or typed Go TLS/X.509 verification failures. It adds no request,
+retry, trust bypass, alternate resolver, or independent handshake. Raw DER,
+raw errors, complete chains, OCSP, SCTs, and URL queries are excluded. At most
+six observations are retained and stored in constrained immutable rows
+atomically with the scan outcome. Seven rules cover expiry, not-yet-valid
+dates, hostname mismatch, untrusted chains, self-signing, expiry within 30
+days, and MD2/MD5/SHA-1 signatures or RSA keys below 2048 bits. This is not a
+complete TLS, cipher-suite, revocation, CT, or path-building assessment.
+
+Final Phase 12–13 local verification passed: `go test ./...`, vet, clean gofmt,
+module verification, both Go command builds, frontend Prettier, ESLint,
+typecheck, Vitest 10/10, build, audit with 0 vulnerabilities, Compose
+configuration/build, `govulncheck` with no vulnerabilities, IDE lints, and
+`git diff --check` aside from LF/CRLF warnings. The local Gitleaks executable
+was unavailable; Docker Gitleaks passed over six commits with no leaks.
+`WEBGUARD_TEST_DATABASE_URL` was not configured, so conditional PostgreSQL
+tests skipped. Hosted CI was not run, and no commit was created.
+
+Phases 12–14 and Milestone 5 are complete. Phase 15 is next but not assigned.
+Requirements remain Implemented rather than Verified, and linked threats are
+not promoted to Mitigated where review, hosted, deployment, authentication, or
+route-coverage evidence remains incomplete.
+
+Phase 14 local Go/frontend checks passed, and the final npm audit reported zero
+vulnerabilities after updating transitive `brace-expansion` to 5.0.8. Compose
+configuration and `govulncheck` passed with no vulnerabilities. Docker Desktop
+was unavailable, so migration 5,
+PostgreSQL integration, image builds, Docker Gitleaks, hosted CI, and human
+review remain outstanding. AI-assisted review SR-026-07 found no critical,
+high, or medium defect and is not represented as human review.
 
 The full requirements, threat model, and review record are linked from
 [`SECURITY_REQUIREMENTS.md`](SECURITY_REQUIREMENTS.md) and

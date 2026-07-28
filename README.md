@@ -6,9 +6,10 @@ scan workflow: a Go API, React frontend, PostgreSQL, versioned migrations,
 syntax-only URL normalisation, IP/DNS destination validation, pinned outbound
 HTTP connections, fully revalidated manual redirects, persisted scan
 transactions, and a deterministic versioned rules engine with constrained,
-immutable finding persistence. Phase 11 adds a bounded deterministic Content
-Security Policy (CSP) parser and 13 CSP rules to the ten Phase 10 header and
-transport rules.
+immutable finding persistence. Phases 11–14 add bounded CSP, value-free cookie,
+controlled CORS, and TLS certificate analysis. The production registry contains
+47 rules: ten header/transport, 13 CSP, ten cookie, seven contextual CORS, and
+seven TLS rules.
 
 Scanning is available only for registered targets whose authorisation was
 confirmed. Production scans evaluate HTTPS enforcement and downgrade behavior,
@@ -17,10 +18,26 @@ X-Frame-Options, Server, X-Powered-By, and CSP. CSP checks cover missing
 enforcement; report-only policy without enforcement; missing `default-src`,
 `object-src`, `base-uri`, or `frame-ancestors`; unsafe inline or dynamic
 evaluation; wildcard, plain HTTP, and broad scheme sources; duplicate
-directives; and invalid or suspicious syntax. Persisted findings can be
-retrieved and displayed in the frontend. Authentication, exports, and reporting
-remain later work, so this local-development prototype is not approved for
-public deployment.
+directives; and invalid or suspicious syntax. Ten cookie checks cover missing
+Secure, HttpOnly, and SameSite attributes; SameSite=None without Secure; broad
+Domain and root Path scope; __Secure- and __Host- prefix violations; conflicting
+same-name scopes; and long-lived sensitive-looking cookies. Controlled CORS
+analysis adds exactly two credential-free requests to the final canonical URL:
+a `GET` with `Origin: https://attacker.invalid` and an `OPTIONS` request with
+that origin plus fixed `GET`/`Content-Type` preflight headers. The destination
+is validated again before each request, redirects are not followed, and only
+bounded CORS response metadata enters the in-memory rule context. Seven
+contextual rules cover wildcard origin, attacker-origin reflection,
+credentials, missing `Vary: Origin`, broad methods, broad headers, and
+inconsistent preflight behavior. A wildcard alone is informational rather than
+critical. Persisted findings can be retrieved and displayed in the generic
+findings UI. Every HTTPS redirect attempt also retains bounded leaf-certificate
+metadata, including failed verification attempts, and evaluates validity,
+hostname, trust, self-signing, 30-day expiry, and reliably detectable weak
+cryptography without weakening TLS verification or issuing extra requests.
+Authentication,
+exports, and reporting remain later work, so this local-development prototype
+is not approved for public deployment.
 
 ## Prerequisites
 
@@ -80,6 +97,11 @@ certificate verification. The client does not inherit proxy settings or follow
 redirects, and it enforces connection, TLS, response-header, overall-request,
 header-size, and body-size limits.
 
+Successful verified handshakes expose bounded leaf-certificate metadata from
+the existing connection state. Typed TLS verification failures expose only
+available certificate metadata and a stable error category; raw certificate
+errors, DER data, and complete chains are not stored.
+
 The client uses `WebGuard-Auditor/0.1 authorised-security-assessment` as its
 identifiable user agent. Redirects are followed only by the separate scanner
 orchestrator, which treats every hop as a new untrusted destination, resolves
@@ -89,8 +111,9 @@ metadata, and follows at most five redirects.
 ## Scan workflow
 
 The scan API runs synchronously under a scan-wide deadline and a bounded
-process-local concurrency limit. It persists a terminal scan status and ordered
-HTTP transaction metadata, including partial chains on safe failures. Response
+process-local concurrency limit. It persists a terminal scan status, ordered
+HTTP transaction metadata, and bounded TLS certificate observations, including
+partial chains and certificate evidence on safe failures. Response
 bodies and complete cookie/authentication values are never stored; sensitive
 headers are redacted and URL query values are omitted from scan records.
 
@@ -105,16 +128,49 @@ evidence.
 
 Migration `00003_create_findings.sql` stores rule IDs and versions in constrained
 finding rows and rejects updates to historical findings. Scan completion writes
-transactions, findings, and terminal state atomically. The production registry
-contains the ten deterministic Phase 10 header/transport rules plus 13 Phase 11
-CSP rules. The CSP parser handles multiple enforced and report-only header
+transactions, findings, and terminal state atomically. Migration
+`00004_allow_multiple_rule_findings.sql` permits one rule to emit multiple
+same-titled findings for distinct observations, while per-scan sequence
+uniqueness remains enforced. Migration
+`00005_create_tls_certificate_observations.sql` stores at most six constrained,
+immutable leaf-certificate observations per scan and keeps them atomic with
+transactions, findings, and terminal state. The production registry
+contains the ten deterministic Phase 10 header/transport rules, 13 Phase 11 CSP
+rules, ten Phase 12 cookie rules, seven Phase 13 CORS rules, and seven Phase 14
+TLS rules. The CSP parser handles multiple enforced
+and report-only header
 fields as separate policies and uses the first occurrence of a duplicate
 directive while emitting a diagnostic. Parsing is capped at 16 headers per
 type, 8192 bytes per header, 32768 bytes total, 128 directives per policy, 256
 tokens per directive, 1024 bytes per token, and 128 diagnostics; each CSP rule
 emits at most 64 findings. CSP evidence redacts nonce and hash values, URL
 queries, and secret-like text. Findings use only bounded, minimised/redacted
-scan data and remain subject to human interpretation.
+scan data and remain subject to human interpretation. At every response hop,
+the cookie parser extracts only bounded security metadata into value-free
+in-memory observations (at most 64 observations, 8192 bytes per header, 256
+characters per name, and 1024 per retained attribute). Raw `Set-Cookie` values
+are redacted before transaction persistence; cookie observations are not
+persisted, and only validated, value-free findings use the existing findings
+persistence and API path.
+
+Phase 13 CORS probes reuse the pinned, timeout- and size-bounded HTTP client but
+are not redirect transactions. They run only after a successful baseline scan,
+against that scan's final URL, with fresh destination validation immediately
+before each request and automatic redirects disabled. No cookies,
+`Authorization`, or proxy credentials are sent. Probe bodies, arbitrary
+headers, and probe records are not persisted; only status and bounded relevant
+CORS headers are cloned into rule evaluation. Results are route-specific and
+unauthenticated, so they do not establish access to authenticated or sensitive
+data and may vary by route, origin, method, or authentication state.
+
+Phase 14 does not perform separate TLS probes, cipher-suite enumeration,
+revocation or certificate-transparency validation, or a complete cryptographic
+assessment. Certificate fields are control-stripped and bounded; DNS names are
+deduplicated and sorted. The seven rules cover expired and not-yet-valid
+certificates, hostname mismatch, untrusted chains, self-signed leaf
+certificates, expiry within 30 days, and MD2/MD5/SHA-1 signatures or RSA keys
+below 2048 bits. TLS metadata has no public API or dedicated frontend view yet;
+that analyst-facing work belongs to Phase 15.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
@@ -236,20 +292,19 @@ explicitly local-only and must not be used for shared or hosted deployments.
 - [`SECURITY_REVIEW.md`](Development%20Documents/SECURITY_REVIEW.md)
 - [`HANDOFF.md`](Development%20Documents/HANDOFF.md)
 
-## Phase 11 verification status
+## Phase 14 completion and verification
 
-Against baseline commit `786e543`, the Go formatting check, `go mod verify`,
-`go vet ./...`, the serial uncached `WEBGUARD_TEST_DATABASE_URL` suite
-(`go test -p 1 ./... -count=1`, including `internal/csp`), and both backend
-builds passed. Frontend format, lint, type-check, 9 tests, build, and
-`npm audit` passed with 0 vulnerabilities. Compose configuration and image
-builds passed, Gitleaks found no leaks, and IDE lint diagnostics were clear. A
-dedicated AI security review found no medium, high, or critical issues.
+Phase 14 is complete at the local implementation boundary. Phase 15 is next and
+has not been assigned.
 
-`govulncheck` was not rerun successfully for Phase 11 and remains blocked from
-the baseline Windows sandbox attempt. Hosted CI and human review remain
-pending. No security requirement is promoted to Verified and no threat is
-promoted to Mitigated. CSP findings describe a defence-in-depth control and do
-not prove XSS or exploitability. Phase 11 is complete; Phase 12 is the next
-planned phase but is not assigned. The stop-at-phase-boundary rule remains in
-force.
+Local verification passed: `go test ./...`, `go vet ./...`, clean `gofmt -l
+.`, `go mod verify`, API and migrate builds, frontend
+Prettier/ESLint/typecheck/Vitest (10/10)/build, and `npm audit` with 0
+vulnerabilities after the lockfile updated `brace-expansion` from 5.0.7 to
+5.0.8. `govulncheck` reported no Go vulnerabilities. `docker compose config
+--quiet` passed, but Docker Desktop was not
+running, so image builds, migration 5 execution, conditional PostgreSQL tests,
+and Docker Gitleaks could not run. Hosted CI was not run. No commit was created.
+Security requirements remain Implemented, not Verified, and relevant threats
+remain Implemented or Partially Mitigated rather than Mitigated where review,
+hosted, deployment, authentication, or route-coverage requirements remain.

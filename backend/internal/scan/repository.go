@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/webguard-auditor/webguard-auditor/backend/internal/certificate"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/findings"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/target"
 )
@@ -107,6 +108,59 @@ func (repository *Repository) Finish(ctx context.Context, scanID int64, outcome 
 			transaction.HTTPSDowngrade,
 		); err != nil {
 			return fmt.Errorf("persist HTTP transaction: %w", err)
+		}
+	}
+
+	for _, observation := range outcome.Certificates {
+		dnsNames, err := json.Marshal(observation.DNSNames)
+		if err != nil {
+			return fmt.Errorf("encode TLS certificate DNS names: %w", err)
+		}
+		var notBefore, notAfter, errorCategory any
+		if !observation.NotBefore.IsZero() {
+			notBefore = observation.NotBefore
+		}
+		if !observation.NotAfter.IsZero() {
+			notAfter = observation.NotAfter
+		}
+		if observation.VerificationErrorCategory != certificate.ErrorNone {
+			errorCategory = observation.VerificationErrorCategory
+		}
+		const insertCertificate = `
+			INSERT INTO tls_certificate_observations (
+				scan_id, sequence, source_url, subject, issuer, serial_number,
+				not_before, not_after, dns_names, signature_algorithm,
+				public_key_algorithm, public_key_bits, hostname_verified,
+				chain_verified, self_signed, verification_status,
+				verification_error_category, observed_at
+			)
+			VALUES (
+				$1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11, $12,
+				$13, $14, $15, $16, $17, $18
+			)`
+		if _, err := tx.Exec(
+			ctx,
+			insertCertificate,
+			scanID,
+			observation.Sequence,
+			observation.SourceURL,
+			observation.Subject,
+			observation.Issuer,
+			observation.SerialNumber,
+			notBefore,
+			notAfter,
+			dnsNames,
+			observation.SignatureAlgorithm,
+			observation.PublicKeyAlgorithm,
+			observation.PublicKeyBits,
+			observation.HostnameVerified,
+			observation.ChainVerified,
+			observation.SelfSigned,
+			observation.VerificationStatus,
+			errorCategory,
+			observation.ObservedAt,
+		); err != nil {
+			return fmt.Errorf("persist TLS certificate observation: %w", err)
 		}
 	}
 
@@ -292,6 +346,98 @@ func (repository *Repository) ListTransactions(ctx context.Context, scanPublicID
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("list HTTP transactions: %w", err)
+	}
+	return results, nil
+}
+
+func (repository *Repository) ListCertificateObservations(
+	ctx context.Context,
+	scanPublicID uuid.UUID,
+) ([]certificate.Observation, error) {
+	if scanPublicID == uuid.Nil {
+		return nil, ErrInvalid
+	}
+	var scanID int64
+	if err := repository.pool.QueryRow(
+		ctx,
+		`SELECT id FROM scans WHERE public_id = $1`,
+		scanPublicID.String(),
+	).Scan(&scanID); errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	} else if err != nil {
+		return nil, fmt.Errorf("retrieve scan for TLS certificate observations: %w", err)
+	}
+
+	const query = `
+		SELECT id, public_id::text, scan_id, sequence, source_url, subject, issuer,
+			serial_number, not_before, not_after, dns_names, signature_algorithm,
+			public_key_algorithm, public_key_bits, hostname_verified, chain_verified,
+			self_signed, verification_status, verification_error_category,
+			observed_at, created_at
+		FROM tls_certificate_observations
+		WHERE scan_id = $1
+		ORDER BY sequence, id`
+	rows, err := repository.pool.Query(ctx, query, scanID)
+	if err != nil {
+		return nil, fmt.Errorf("list TLS certificate observations: %w", err)
+	}
+	defer rows.Close()
+
+	results := make([]certificate.Observation, 0)
+	for rows.Next() {
+		var (
+			result        certificate.Observation
+			publicIDText  string
+			notBefore     pgtype.Timestamptz
+			notAfter      pgtype.Timestamptz
+			dnsNamesJSON  []byte
+			errorCategory pgtype.Text
+		)
+		if err := rows.Scan(
+			&result.ID,
+			&publicIDText,
+			&result.ScanID,
+			&result.Sequence,
+			&result.SourceURL,
+			&result.Subject,
+			&result.Issuer,
+			&result.SerialNumber,
+			&notBefore,
+			&notAfter,
+			&dnsNamesJSON,
+			&result.SignatureAlgorithm,
+			&result.PublicKeyAlgorithm,
+			&result.PublicKeyBits,
+			&result.HostnameVerified,
+			&result.ChainVerified,
+			&result.SelfSigned,
+			&result.VerificationStatus,
+			&errorCategory,
+			&result.ObservedAt,
+			&result.CreatedAt,
+		); err != nil {
+			return nil, fmt.Errorf("scan TLS certificate observation: %w", err)
+		}
+		result.PublicID, err = uuid.Parse(publicIDText)
+		if err != nil {
+			return nil, errors.New("database returned an invalid TLS certificate observation public ID")
+		}
+		if notBefore.Valid {
+			result.NotBefore = notBefore.Time
+		}
+		if notAfter.Valid {
+			result.NotAfter = notAfter.Time
+		}
+		if err := json.Unmarshal(dnsNamesJSON, &result.DNSNames); err != nil {
+			return nil, errors.New("database returned invalid TLS certificate DNS names")
+		}
+		if errorCategory.Valid {
+			result.VerificationErrorCategory = certificate.ErrorCategory(errorCategory.String)
+		}
+		results = append(results, result)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list TLS certificate observations: %w", err)
 	}
 	return results, nil
 }

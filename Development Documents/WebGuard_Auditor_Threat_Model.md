@@ -99,18 +99,32 @@ All validation and authorisation decisions must be repeated on the backend.
 The scanner crosses from the trusted application environment into an untrusted external network.
 
 This is the most security-sensitive boundary in the system.
+Phase 13 crosses this boundary with only two credential-free final-URL CORS
+requests. URL/DNS/IP validation is repeated before each request, connections
+remain pinned, and redirects are not followed.
 
 ### TB-04 — External target to backend
 
 HTTP headers, cookies, redirect locations, TLS certificate fields, status codes, and response data are controlled by the scanned target.
 
 All returned data must be treated as hostile.
+Phase 13 retains only bounded status and relevant CORS metadata; probe bodies,
+arbitrary headers, credentials, and raw errors are discarded.
+Phase 14 treats certificate subjects, issuers, serials, DNS names, validity
+times, algorithms, and verification failures as untrusted. It stores only
+bounded, control-stripped leaf metadata and stable categories; raw DER, raw
+errors, and complete chains are discarded.
 
 ### TB-05 — Backend to database
 
 Data written to the database may contain user-controlled or target-controlled values.
 
 Queries must be parameterised and stored data must be minimised.
+Phase 13 probe requests, observations, and responses do not cross this boundary;
+only validated findings may use the existing persistence path.
+Phase 14 certificate observations cross this boundary only through migration
+5's constrained immutable rows and the existing atomic scan-completion
+transaction.
 
 ### TB-06 — Stored data to user-facing output
 
@@ -196,10 +210,11 @@ An attacker may access:
 
 **Status**
 
-Implemented; human review pending. URL policy, IP classification, timeout-bounded DNS
-resolution, all-address destination validation, and pinned connections are
-integrated into scan orchestration for the initial URL and every redirect.
-Manual review of the Phase 7–8 diff remains pending before Verified status.
+Implemented; human review completed 2026-07-20. URL policy, IP classification,
+timeout-bounded DNS resolution, all-address destination validation, and pinned
+connections are integrated into scan orchestration for the initial URL and
+every redirect. Other verification and deployment-context limits prevent an
+automatic status promotion.
 
 ### TM-002 — DNS rebinding or time-of-check/time-of-use bypass
 
@@ -233,11 +248,10 @@ An attacker may bypass SSRF controls and reach internal services.
 
 **Status**
 
-Implemented; human review pending. The scan pipeline creates a fresh validated
-snapshot per hop; the outbound client copies and revalidates it, dials only its
-candidates, and retains the hostname for TLS and HTTP. Rebinding,
-candidate-mutation, and redirect integration tests pass. Manual review remains
-pending.
+Implemented; human review completed 2026-07-20. The scan pipeline creates a
+fresh validated snapshot per hop; the outbound client copies and revalidates it,
+dials only its candidates, and retains the hostname for TLS and HTTP. Rebinding,
+candidate-mutation, and redirect integration tests pass.
 
 ### TM-003 — Redirect-based SSRF
 
@@ -270,11 +284,11 @@ An attacker may use a public redirector to bypass initial destination validation
 
 **Status**
 
-Implemented; human review pending. Automatic following remains disabled; the manual
-follower resolves relative locations, canonicalises and revalidates every hop,
-blocks unsafe destinations before the HTTP client, detects loops, and follows
-at most five redirects. Redirect SSRF tests and review SR-006-01 are recorded;
-manual review remains pending.
+Implemented; human review completed 2026-07-20. Automatic following remains
+disabled; the manual follower resolves relative locations, canonicalises and
+revalidates every hop, blocks unsafe destinations before the HTTP client,
+detects loops, and follows at most five redirects. Redirect SSRF tests and
+review SR-006-01 are recorded.
 
 ### TM-004 — Proxy-based routing bypass
 
@@ -305,9 +319,9 @@ SSRF restrictions may be bypassed.
 
 **Status**
 
-Implemented; human review pending. Environment proxy inheritance is disabled in the
-single-hop client used by every orchestrated request and covered by regression
-tests. Manual review remains pending.
+Implemented; human review completed 2026-07-20. Environment proxy inheritance
+is disabled in the single-hop client used by every orchestrated request and
+covered by regression tests.
 
 ### TM-005 — TLS verification bypass
 
@@ -338,9 +352,12 @@ The scanner may connect to an impersonated service or report data from a man-in-
 
 **Status**
 
-Implemented; human review pending. Certificate and hostname verification remain
-enabled in the integrated scan path, TLS uses the preserved hostname, and no
-insecure TLS option exists. Manual review remains pending.
+Implemented; human review completed 2026-07-20. Certificate and hostname
+verification remain enabled in the integrated scan path, TLS uses the preserved
+hostname, and no insecure TLS option exists. Phase 14 observes the existing
+verified connection or typed verification failure without an independent
+handshake or bypass. AI-assisted review SR-026-07 found no critical, high, or
+medium defect; Phase 14 human and hosted review remain incomplete.
 
 ### TM-006 — Denial of service through slow or oversized responses
 
@@ -385,13 +402,21 @@ The scanner may exhaust:
 
 **Status**
 
-Implemented; human review pending. Per-request limits are supplemented by a
-scan-wide deadline, five-redirect cap, canonical loop detection, cancellation,
-response cleanup, panic recovery, and bounded process-local concurrency. Phase
-11 CSP parsing additionally caps input at 16 headers per type, 8192 bytes per
-header, 32768 total bytes, 128 directives per policy, 256 tokens per directive,
-1024 bytes per token, and 128 diagnostics; every CSP rule is capped at 64
-findings. A distributed deployment will require shared queue controls.
+Partially Mitigated. Human review of the earlier scan path completed
+2026-07-20. Per-request limits are
+supplemented by a scan-wide deadline, five-redirect cap, canonical loop
+detection, cancellation, response cleanup, panic recovery, and bounded
+process-local concurrency. Phase 11 CSP parsing additionally caps input at 16
+headers per type, 8192 bytes per header, 32768 total bytes, 128 directives per
+policy, 256 tokens per directive, 1024 bytes per token, and 128 diagnostics;
+every CSP rule is capped at 64 findings. Phase 13 adds at most two optional
+CORS requests, bounded to relevant metadata with cancellation and
+partial/unavailable handling. A distributed deployment will require shared
+queue controls, and Phase 13 has no separate completed human review or hosted
+CI evidence.
+Phase 14 adds no request. It retains at most six bounded leaf-certificate
+observations, matching the existing initial request plus five redirects, and
+each of seven TLS rules emits at most one finding per observation.
 
 ### TM-007 — Stored cross-site scripting
 
@@ -427,13 +452,16 @@ An attacker may execute code in the browser of an analyst reviewing the scan.
 
 **Status**
 
-Implemented; human review pending. React renders transaction metadata and
-findings as text. Rule inputs are cloned, and finding fields/evidence are
-validated, control-stripped, bounded, and redacted before persistence. Phase 11
-CSP findings describe a target's defence-in-depth configuration; they neither
-execute browser behavior nor prove XSS. Hostile script- and image-like values
-remain inert in frontend tests. Manual rendering review and a production CSP
-for WebGuard itself remain pending.
+Partially Mitigated. Human review, including manual rendering review, completed
+2026-07-20. React renders transaction metadata and findings as text. Rule inputs
+are cloned, and finding fields/evidence are validated, control-stripped,
+bounded, and redacted before persistence. Phase 11 CSP findings describe a
+target's defence-in-depth configuration; they neither execute browser behavior
+nor prove XSS. Hostile script- and image-like values remain inert in frontend
+tests. Phase 13 CORS metadata is control-stripped, bounded, and never persisted
+as a probe transaction; hostile metadata tests confirm deterministic bounded
+evidence. A production CSP for WebGuard itself and separate Phase 13 human
+review remain pending.
 
 ### TM-008 — Log injection
 
@@ -465,12 +493,13 @@ An attacker may forge log entries, corrupt log formatting, or hide malicious act
 
 **Status**
 
-Implemented; human review pending. Logs contain generated IDs, status, duration,
-and fixed event names rather than target-controlled response fields. Phase 11
-CSP diagnostics and findings strip controls, bound retained text, and use the
-existing secret-like evidence redaction boundary; evaluator failures do not
-expose raw errors. Logging controls must be revisited when reports are added;
-manual review remains pending.
+Partially Mitigated. Human review through Phase 11 completed 2026-07-20. Logs contain generated IDs,
+status, duration, and fixed event names rather than target-controlled response
+fields. Phase 11 CSP diagnostics and findings strip controls, bound retained
+text, and use the existing secret-like evidence redaction boundary; evaluator
+failures do not expose raw errors. Phase 13 discards raw prober dependency
+errors and does not log target-controlled probe metadata. Logging controls must
+be revisited when reports are added, and Phase 13 human review remains pending.
 
 ### TM-009 — Sensitive cookie or token disclosure
 
@@ -508,13 +537,31 @@ Sensitive tokens could be exposed through:
 
 **Status**
 
-Implemented for scan and finding persistence; human review pending. Cookie,
-authentication, API-key, token, secret, and password-like finding evidence is
-redacted; response bodies and URL query values are omitted. Phase 11 CSP
-evidence also redacts nonce and hash payloads, URL queries and fragments,
-credentials, and secret-like text. The findings API returns only the validated
-persisted model. Reports remain unimplemented and are a later threat-model
-checkpoint.
+Implemented for scan and finding persistence; human review completed
+2026-07-20. Cookie, authentication, API-key, token, secret, and password-like
+finding evidence is redacted; response bodies and URL query values are omitted.
+Phase 11 CSP evidence also redacts nonce and hash payloads, URL queries and
+fragments, credentials, and secret-like text. The findings API returns only the
+validated persisted model. Reports remain unimplemented and are a later
+threat-model checkpoint.
+
+Phase 12 adds bounded, value-free `Set-Cookie` parsing at every response hop.
+The parser discards cookie values and unrecognised attribute values, retaining
+only names, minimised source URLs, relevant attributes, expiry metadata, and
+bounded diagnostics in cloned in-memory rule context. Raw `Set-Cookie` is
+replaced with `[REDACTED]` before transaction persistence, cookie observations
+are not persisted, and only validated findings use the persistence/API/UI path.
+Sentinel tests cover the parser, redirect/scan pipeline, findings model, API,
+conditional repository path, and generic findings UI.
+
+Final Phase 12–13 checks supersede the earlier blocked checkpoint:
+`govulncheck` now passed with no vulnerabilities, as did the complete local
+Go/frontend/Compose check set, Docker Gitleaks across six commits, IDE lints,
+and the diff check aside from LF/CRLF warnings. The PostgreSQL repository test
+remains conditional and skipped because `WEBGUARD_TEST_DATABASE_URL` was not
+configured; hosted CI and Phase 12–13 human review were not completed. SR-014
+and SR-019 remain Implemented, and TM-009 is Partially Mitigated rather than
+Mitigated.
 
 ### TM-010 — SQL injection
 
@@ -545,10 +592,10 @@ An attacker may read, modify, or delete application data.
 
 **Status**
 
-Implemented for current repositories; human review pending. Target, scan,
-transaction, and finding writes use pgx positional parameters, constrained
-identifiers, PostgreSQL integration tests through migration 3, and static
-analysis. Phase 10 finding retrieval and production-rule persistence are
+Implemented for current repositories; human review completed 2026-07-20.
+Target, scan, transaction, and finding writes use pgx positional parameters,
+constrained identifiers, PostgreSQL integration tests through migration 3, and
+static analysis. Phase 10 finding retrieval and production-rule persistence are
 covered by repository/API tests.
 
 ### TM-011 — CSV formula injection
@@ -687,12 +734,12 @@ An attacker gains information useful for further attacks.
 
 **Status**
 
-Implemented for current target and scan paths; human review pending. Stable
-envelopes and persisted scan categories omit dependency, URL, address,
-database, panic, and raw rule-evaluation details. Rule errors are reduced to a
-fixed category plus validated rule ID/version. The Phase 10 findings GET API
-uses sanitised not-found, malformed-ID, and internal-error responses; manual
-review remains pending.
+Implemented for current target and scan paths; human review completed
+2026-07-20. Stable envelopes and persisted scan categories omit dependency,
+URL, address, database, panic, and raw rule-evaluation details. Rule errors are
+reduced to a fixed category plus validated rule ID/version. The Phase 10
+findings GET API uses sanitised not-found, malformed-ID, and internal-error
+responses.
 
 ### TM-015 — Vulnerable or compromised dependencies
 
@@ -726,12 +773,13 @@ An attacker may compromise the application, build process, or deployment artefac
 
 **Status**
 
-Implemented; human review and hosted verification remain pending. Lock files,
-pinned build inputs, local module verification, frontend audit, and Gitleaks
-checks are present. `govulncheck` was not rerun successfully for Phase 11 and
-remains blocked from the baseline Windows sandbox attempt; it is not a pass.
-Container vulnerability scanning also remains unconfigured, so this threat is
-not Mitigated.
+Partially Mitigated; human review through Phase 11 completed 2026-07-20, while
+hosted verification remains pending. Lock files, pinned build inputs, local
+module verification, frontend audit, and Gitleaks checks are present. Final
+Phase 12–13 `govulncheck` passed with no vulnerabilities, superseding the
+earlier Windows sandbox block. Docker Gitleaks found no leaks across six
+commits, although the local executable was unavailable. Container vulnerability
+scanning remains unconfigured, so this threat is not Mitigated.
 
 ### TM-016 — Insecure AI-generated code
 
@@ -766,13 +814,19 @@ Security weaknesses may be introduced more quickly and accepted without adequate
 
 **Status**
 
-Ongoing; Phase 11 human review pending. The bounded deterministic CSP parser and
-13 CSP rules have focused multi-header, duplicate, malformed-input, bounds,
-redaction, cancellation, and adversarial-input tests plus dedicated AI security
-review record SR-026-03, which found no medium, high, or critical issues. This
-does not replace required human review. Phase 11 is complete; Phase 12 is next
-in the plan but is not assigned, and the stop-at-phase-boundary rule remains in
-force.
+Partially Mitigated. Human review of implemented work through Phase 11
+completed 2026-07-20. Phase 12 evidence is recorded in SR-026-04. Phase 13 adds
+focused HTTP-client, prober, orchestration, rule, hostile-input, request-budget,
+cancellation, and non-persistence tests, with a separate AI-assisted review in
+SR-026-05 that found no critical, high, or medium defect. That review is not
+represented as human review. Final local checks, including `govulncheck`, passed;
+hosted CI was not run and conditional database tests skipped. The user
+explicitly authorised the same-session phase override. Phases 12 and 13 and
+Milestone 5 are complete. Phase 14 adds focused model, transport, redirect,
+rule, service, and conditional repository tests plus AI-assisted review
+SR-026-07. Local non-PostgreSQL checks passed; human review, hosted CI, Docker,
+Gitleaks, and migration 5 execution remain incomplete. Phase 15 is next but not
+assigned.
 
 ## 8. Security Assumptions
 
@@ -804,6 +858,9 @@ Even after controls are implemented, some risks will remain:
 - Rate limiting reduces abuse but does not fully prevent it.
 - New IP ranges or cloud metadata endpoints may require updated blocking rules.
 - A deterministic scanner may produce false positives or false negatives.
+- Cookie findings are passive metadata signals. Name-based sensitivity and
+  scope interpretation require context and do not prove a cookie carries an
+  authentication credential or is exploitable.
 
 Residual risks must be documented in reports and release reviews.
 
@@ -838,8 +895,11 @@ Use the following statuses:
 
 - **Planned** — Controls have been identified but not implemented.
 - **In progress** — Controls are being implemented.
-- **Implemented** — Controls exist and relevant automated tests pass, but
-  required human review is incomplete.
+- **Implemented** — Controls exist and relevant automated tests pass, but full
+  verification is incomplete.
+- **Partially Mitigated** — Material controls and tests exist, but review,
+  hosted, deployment, authentication, route-coverage, or other required
+  evidence remains incomplete.
 - **Mitigated** — Controls exist and relevant tests pass.
 - **Accepted** — The residual risk has been consciously accepted.
 - **Blocked** — Mitigation cannot proceed due to a known dependency or decision.

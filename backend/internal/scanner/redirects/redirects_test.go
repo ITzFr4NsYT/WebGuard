@@ -2,6 +2,7 @@ package redirects
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/netip"
@@ -9,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/webguard-auditor/webguard-auditor/backend/internal/certificate"
 	scannerdns "github.com/webguard-auditor/webguard-auditor/backend/internal/scanner/dns"
 	scannerhttp "github.com/webguard-auditor/webguard-auditor/backend/internal/scanner/httpclient"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/scanner/validation"
@@ -211,6 +213,93 @@ func TestFollowerMapsHTTPClientCancellation(t *testing.T) {
 	}
 }
 
+func TestFollowerRetainsBoundedTLSObservationsIncludingFailedAttempt(t *testing.T) {
+	now := time.Date(2026, 7, 28, 1, 2, 3, 0, time.UTC)
+	success := certificate.Observation{
+		SourceURL: "https://public.example/start", DNSNames: []string{"public.example"},
+		VerificationStatus: certificate.StatusVerified, ChainVerified: true,
+		HostnameVerified: true, ObservedAt: now,
+	}
+	failure := certificate.Observation{
+		SourceURL: "https://public.example/final", DNSNames: []string{"public.example"},
+		VerificationStatus:        certificate.StatusFailed,
+		VerificationErrorCategory: certificate.ErrorExpired, ObservedAt: now,
+	}
+	client := &stubClient{
+		responses: map[string]scannerhttp.Result{
+			"https://public.example/start": {
+				StatusCode:     http.StatusFound,
+				Header:         http.Header{"Location": {"/final"}},
+				TLSObservation: &success,
+			},
+		},
+		errorResult: scannerhttp.Result{TLSObservation: &failure},
+		err:         &scannerhttp.RequestError{Code: scannerhttp.ErrorTLS},
+		errorURL:    "https://public.example/final",
+	}
+	follower := mustFollower(t, &stubValidator{}, client, MaximumRedirects)
+
+	chain, err := follower.Follow(context.Background(), http.MethodGet, "https://public.example/start")
+	assertRedirectError(t, err, ErrorRequest)
+	if len(chain.Hops) != 1 || len(chain.CertificateObservations) != 2 {
+		t.Fatalf("chain = %#v", chain)
+	}
+	if chain.CertificateObservations[0].Sequence != 0 ||
+		chain.CertificateObservations[1].Sequence != 1 ||
+		chain.CertificateObservations[1].VerificationErrorCategory != certificate.ErrorExpired {
+		t.Fatalf("certificate observations = %#v", chain.CertificateObservations)
+	}
+	success.DNSNames[0] = "changed.example"
+	failure.DNSNames[0] = "changed.example"
+	if chain.CertificateObservations[0].DNSNames[0] != "public.example" ||
+		chain.CertificateObservations[1].DNSNames[0] != "public.example" {
+		t.Fatal("redirect chain aliases client certificate observations")
+	}
+}
+
+func TestFollowerObservesCookiesBeforeRedactingAndIsolatesRawHeaders(t *testing.T) {
+	const sentinel = "COOKIE_PIPELINE_SENTINEL_91ac"
+	rawHeaders := http.Header{
+		"Set-Cookie": {
+			"session=" + sentinel + "; Secure; HttpOnly; Path=/",
+			"preferences=" + sentinel + "; SameSite=Lax",
+		},
+	}
+	client := &stubClient{responses: map[string]scannerhttp.Result{
+		"https://public.example/": {StatusCode: http.StatusOK, Header: rawHeaders},
+	}}
+	follower := mustFollower(t, &stubValidator{}, client, MaximumRedirects)
+
+	chain, err := follower.Follow(context.Background(), http.MethodGet, "https://public.example/")
+	if err != nil {
+		t.Fatalf("Follow returned error: %v", err)
+	}
+	if len(chain.Hops) != 1 || len(chain.Hops[0].Cookies) != 2 {
+		t.Fatalf("chain = %#v", chain)
+	}
+	first := chain.Hops[0].Cookies[0]
+	if first.Name != "session" || !first.Secure || !first.HTTPOnly || first.Path != "/" ||
+		first.SourceURL != "https://public.example/" {
+		t.Fatalf("cookie observation = %#v", first)
+	}
+	if values := chain.Hops[0].Headers.Values("Set-Cookie"); len(values) != 1 || values[0] != "[REDACTED]" {
+		t.Fatalf("redacted Set-Cookie = %#v", values)
+	}
+
+	rawHeaders["Set-Cookie"][0] = "changed=" + sentinel
+	if chain.Hops[0].Cookies[0].Name != "session" ||
+		chain.Hops[0].Headers.Get("Set-Cookie") != "[REDACTED]" {
+		t.Fatalf("hop aliases raw headers: %#v", chain.Hops[0])
+	}
+	encoded, marshalErr := json.Marshal(chain)
+	if marshalErr != nil {
+		t.Fatalf("marshal chain: %v", marshalErr)
+	}
+	if strings.Contains(string(encoded), sentinel) {
+		t.Fatalf("sentinel reached redirect chain: %s", encoded)
+	}
+}
+
 func TestRedactHeadersRemovesSecretsAndClonesValues(t *testing.T) {
 	input := http.Header{
 		"Authorization":       {"Bearer secret"},
@@ -276,9 +365,11 @@ func (validator *stubValidator) Validate(_ context.Context, hostname string) (va
 }
 
 type stubClient struct {
-	responses map[string]scannerhttp.Result
-	err       error
-	calls     []string
+	responses   map[string]scannerhttp.Result
+	err         error
+	errorResult scannerhttp.Result
+	errorURL    string
+	calls       []string
 }
 
 func (client *stubClient) Do(
@@ -288,8 +379,8 @@ func (client *stubClient) Do(
 	_ validation.ValidatedDestination,
 ) (scannerhttp.Result, error) {
 	client.calls = append(client.calls, rawURL)
-	if client.err != nil {
-		return scannerhttp.Result{}, client.err
+	if client.err != nil && (client.errorURL == "" || client.errorURL == rawURL) {
+		return client.errorResult, client.err
 	}
 	result, exists := client.responses[rawURL]
 	if !exists {

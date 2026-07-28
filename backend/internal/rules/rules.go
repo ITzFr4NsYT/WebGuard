@@ -12,7 +12,10 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/webguard-auditor/webguard-auditor/backend/internal/certificate"
+	"github.com/webguard-auditor/webguard-auditor/backend/internal/cookie"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/findings"
+	"github.com/webguard-auditor/webguard-auditor/backend/internal/scanner/cors"
 )
 
 var (
@@ -58,6 +61,7 @@ type Transaction struct {
 	ResolvedIP        netip.Addr
 	ResponseStatus    int
 	ResponseHeaders   map[string][]string
+	Cookies           []cookie.Observation
 	ResponseTimestamp time.Time
 	RedirectLocation  string
 	Duration          time.Duration
@@ -67,9 +71,11 @@ type Transaction struct {
 }
 
 type EvaluationContext struct {
-	InitialURL   string
-	FinalURL     string
-	Transactions []Transaction
+	InitialURL              string
+	FinalURL                string
+	Transactions            []Transaction
+	CertificateObservations []certificate.Observation
+	CORS                    cors.Observation
 }
 
 type Rule interface {
@@ -192,9 +198,11 @@ func safelyEvaluate(rule Rule, ctx context.Context, input EvaluationContext) (dr
 
 func cloneContext(input EvaluationContext) EvaluationContext {
 	result := EvaluationContext{
-		InitialURL:   input.InitialURL,
-		FinalURL:     input.FinalURL,
-		Transactions: make([]Transaction, len(input.Transactions)),
+		InitialURL:              input.InitialURL,
+		FinalURL:                input.FinalURL,
+		Transactions:            make([]Transaction, len(input.Transactions)),
+		CertificateObservations: certificate.CloneObservations(input.CertificateObservations),
+		CORS:                    cors.CloneObservation(input.CORS),
 	}
 	for index, transaction := range input.Transactions {
 		result.Transactions[index] = transaction
@@ -202,6 +210,7 @@ func cloneContext(input EvaluationContext) EvaluationContext {
 		for name, values := range transaction.ResponseHeaders {
 			result.Transactions[index].ResponseHeaders[name] = append([]string(nil), values...)
 		}
+		result.Transactions[index].Cookies = cookie.CloneObservations(transaction.Cookies)
 	}
 	return result
 }

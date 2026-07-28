@@ -9,8 +9,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/webguard-auditor/webguard-auditor/backend/internal/certificate"
+	"github.com/webguard-auditor/webguard-auditor/backend/internal/cookie"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/findings"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/rules"
+	"github.com/webguard-auditor/webguard-auditor/backend/internal/scanner/cors"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/scanner/redirects"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/target"
 )
@@ -35,10 +38,15 @@ type ruleExecutor interface {
 	Execute(context.Context, rules.EvaluationContext) ([]findings.Finding, error)
 }
 
+type corsProber interface {
+	Probe(context.Context, string) (cors.Observation, error)
+}
+
 type Service struct {
 	targets  targetStore
 	scans    scanStore
 	follower redirectFollower
+	cors     corsProber
 	rules    ruleExecutor
 	timeout  time.Duration
 	slots    chan struct{}
@@ -48,17 +56,20 @@ func NewService(
 	targets targetStore,
 	scans scanStore,
 	follower redirectFollower,
+	corsProber corsProber,
 	ruleEngine ruleExecutor,
 	timeout time.Duration,
 	maxConcurrent int,
 ) (*Service, error) {
-	if targets == nil || scans == nil || follower == nil || ruleEngine == nil || timeout <= 0 || maxConcurrent <= 0 {
+	if targets == nil || scans == nil || follower == nil || corsProber == nil ||
+		ruleEngine == nil || timeout <= 0 || maxConcurrent <= 0 {
 		return nil, ErrInvalid
 	}
 	return &Service{
 		targets:  targets,
 		scans:    scans,
 		follower: follower,
+		cors:     corsProber,
 		rules:    ruleEngine,
 		timeout:  timeout,
 		slots:    make(chan struct{}, maxConcurrent),
@@ -95,11 +106,15 @@ func (service *Service) Run(ctx context.Context, targetPublicID uuid.UUID) (Scan
 
 	scanContext, cancel := context.WithTimeout(ctx, service.timeout)
 	chain, scanErr := safelyFollow(service.follower, scanContext, item.NormalisedURL)
+	corsObservation := cors.Observation{Availability: cors.AvailabilityUnavailable}
+	if scanErr == nil {
+		corsObservation, _ = safelyProbe(service.cors, scanContext, chain.FinalURL)
+	}
 	contextErr := scanContext.Err()
 	cancel()
 
 	outcome := outcomeFrom(chain, scanErr, contextErr)
-	ruleContext := evaluationContext(storedTarget.NormalisedURL, outcome)
+	ruleContext := evaluationContext(storedTarget.NormalisedURL, outcome, chain, corsObservation)
 	evaluationCtx, cancelEvaluation := context.WithTimeout(context.Background(), persistenceTimeout)
 	ruleFindings, ruleErr := service.rules.Execute(evaluationCtx, ruleContext)
 	cancelEvaluation()
@@ -123,25 +138,36 @@ func (service *Service) Run(ctx context.Context, targetPublicID uuid.UUID) (Scan
 	return result, nil
 }
 
-func evaluationContext(initialURL string, outcome Outcome) rules.EvaluationContext {
+func evaluationContext(
+	initialURL string,
+	outcome Outcome,
+	chain redirects.Chain,
+	corsObservation cors.Observation,
+) rules.EvaluationContext {
 	result := rules.EvaluationContext{
-		InitialURL:   minimiseURL(initialURL),
-		FinalURL:     minimiseURL(outcome.FinalURL),
-		Transactions: make([]rules.Transaction, 0, len(outcome.Transactions)),
+		InitialURL:              minimiseURL(initialURL),
+		FinalURL:                minimiseURL(outcome.FinalURL),
+		Transactions:            make([]rules.Transaction, 0, len(outcome.Transactions)),
+		CertificateObservations: certificate.CloneObservations(outcome.Certificates),
+		CORS:                    cors.CloneObservation(corsObservation),
 	}
-	for _, transaction := range outcome.Transactions {
+	for index, transaction := range outcome.Transactions {
 		headers := make(map[string][]string, len(transaction.ResponseHeaders))
 		for name, values := range transaction.ResponseHeaders {
 			headers[name] = append([]string(nil), values...)
 		}
-		result.Transactions = append(result.Transactions, rules.Transaction{
+		ruleTransaction := rules.Transaction{
 			Sequence: transaction.Sequence, RequestURL: transaction.RequestURL, Method: transaction.Method,
 			ResolvedIP: transaction.ResolvedIP, ResponseStatus: transaction.ResponseStatus,
 			ResponseHeaders: headers, ResponseTimestamp: transaction.ResponseTimestamp,
 			RedirectLocation: transaction.RedirectLocation, Duration: transaction.Duration,
 			TLSUsed: transaction.TLSUsed, CrossHost: transaction.CrossHost,
 			HTTPSDowngrade: transaction.HTTPSDowngrade,
-		})
+		}
+		if index < len(chain.Hops) {
+			ruleTransaction.Cookies = cookie.CloneObservations(chain.Hops[index].Cookies)
+		}
+		result.Transactions = append(result.Transactions, ruleTransaction)
 	}
 	return result
 }
@@ -158,11 +184,25 @@ func safelyFollow(follower redirectFollower, ctx context.Context, rawURL string)
 	return follower.Follow(ctx, "GET", rawURL)
 }
 
+func safelyProbe(prober corsProber, ctx context.Context, finalURL string) (
+	observation cors.Observation,
+	err error,
+) {
+	defer func() {
+		if recover() != nil {
+			observation = cors.Observation{Availability: cors.AvailabilityUnavailable}
+			err = cors.ErrProbeFailed
+		}
+	}()
+	return prober.Probe(ctx, finalURL)
+}
+
 func outcomeFrom(chain redirects.Chain, scanErr, contextErr error) Outcome {
 	outcome := Outcome{
 		Status:       StatusCompleted,
 		FinalURL:     minimiseURL(chain.FinalURL),
 		Transactions: make([]HTTPTransaction, 0, len(chain.Hops)),
+		Certificates: certificate.CloneObservations(chain.CertificateObservations),
 	}
 	for _, hop := range chain.Hops {
 		responseTime := hop.ResponseTime
