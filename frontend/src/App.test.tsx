@@ -3,12 +3,26 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 
+const authenticatedSession = {
+  user: {
+    publicId: 'user-1',
+    email: 'member@example.com',
+    role: 'member',
+    organisationName: 'Example Org',
+  },
+  csrfToken: 'csrf-token',
+}
+
+function sessionResponse() {
+  return new Response(JSON.stringify(authenticatedSession), { status: 200 })
+}
+
 afterEach(() => {
   vi.unstubAllGlobals()
 })
 
 describe('App', () => {
-  it('shows the authorised scanning shell while readiness is checked', () => {
+  it('shows a loading gate while the session is checked', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(() => new Promise(() => undefined)),
@@ -16,21 +30,186 @@ describe('App', () => {
 
     render(<App />)
 
-    expect(
-      screen.getByRole('heading', { name: 'WebGuard Auditor', level: 1 }),
-    ).toBeInTheDocument()
     expect(screen.getByRole('status')).toHaveTextContent(
-      'Checking API readiness',
+      'Checking your session',
     )
     expect(
-      screen.getByText(/Run them only against targets you own/),
+      screen.queryByRole('heading', { name: 'WebGuard Auditor', level: 1 }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('shows login on 401 and mounts the workspace after sign in', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockImplementation((input: RequestInfo | URL, options?: RequestInit) => {
+        const path = String(input)
+        if (path === '/api/v1/auth/session') {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                error: { code: 'UNAUTHENTICATED', message: 'Sign in required' },
+              }),
+              { status: 401 },
+            ),
+          )
+        }
+        if (path === '/api/v1/auth/login' && options?.method === 'POST') {
+          return Promise.resolve(sessionResponse())
+        }
+        if (path === '/api/v1/targets') {
+          return Promise.resolve(
+            new Response(JSON.stringify({ targets: [] }), { status: 200 }),
+          )
+        }
+        return Promise.resolve(new Response('{}', { status: 200 }))
+      })
+    vi.stubGlobal('fetch', fetchMock)
+    const user = userEvent.setup()
+    render(<App />)
+
+    await user.type(
+      await screen.findByLabelText('Email address'),
+      'member@example.com',
+    )
+    await user.type(screen.getByLabelText('Password'), 'password')
+    await user.click(screen.getByRole('button', { name: 'Sign in' }))
+
+    expect(
+      await screen.findByRole('heading', {
+        name: 'WebGuard Auditor',
+        level: 1,
+      }),
     ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('heading', { name: 'Users' }),
+    ).not.toBeInTheDocument()
+    const loginOptions = fetchMock.mock.calls.find(
+      ([input]) => String(input) === '/api/v1/auth/login',
+    )?.[1] as RequestInit
+    expect(loginOptions.credentials).toBe('same-origin')
+  })
+
+  it('logs out with CSRF and returns to login', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockImplementation((input: RequestInfo | URL, options?: RequestInit) => {
+        const path = String(input)
+        if (path === '/api/v1/auth/session') {
+          return Promise.resolve(sessionResponse())
+        }
+        if (path === '/api/v1/auth/logout' && options?.method === 'POST') {
+          return Promise.resolve(new Response(null, { status: 204 }))
+        }
+        if (path === '/api/v1/targets') {
+          return Promise.resolve(
+            new Response(JSON.stringify({ targets: [] }), { status: 200 }),
+          )
+        }
+        return Promise.resolve(new Response('{}', { status: 200 }))
+      })
+    vi.stubGlobal('fetch', fetchMock)
+    const user = userEvent.setup()
+    render(<App />)
+
+    await user.click(await screen.findByRole('button', { name: 'Sign out' }))
+
+    expect(
+      await screen.findByRole('heading', { name: 'Sign in' }),
+    ).toBeInTheDocument()
+    const logoutOptions = fetchMock.mock.calls.find(
+      ([input]) => String(input) === '/api/v1/auth/logout',
+    )?.[1] as RequestInit
+    expect(new Headers(logoutOptions.headers).get('X-CSRF-Token')).toBe(
+      authenticatedSession.csrfToken,
+    )
+  })
+
+  it('shows user management only to admins and creates a user', async () => {
+    const adminSession = {
+      ...authenticatedSession,
+      user: { ...authenticatedSession.user, role: 'admin' },
+    }
+    const createdUser = {
+      publicId: 'user-2',
+      email: 'new@example.com',
+      role: 'member',
+      organisationName: 'Example Org',
+    }
+    let listCount = 0
+    const fetchMock = vi
+      .fn()
+      .mockImplementation((input: RequestInfo | URL, options?: RequestInit) => {
+        const path = String(input)
+        if (path === '/api/v1/auth/session') {
+          return Promise.resolve(
+            new Response(JSON.stringify(adminSession), { status: 200 }),
+          )
+        }
+        if (path === '/api/v1/admin/users' && options?.method === 'POST') {
+          return Promise.resolve(new Response(null, { status: 201 }))
+        }
+        if (path === '/api/v1/admin/users') {
+          listCount += 1
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                users:
+                  listCount > 1
+                    ? [adminSession.user, createdUser]
+                    : [adminSession.user],
+              }),
+              { status: 200 },
+            ),
+          )
+        }
+        if (path === '/api/v1/targets') {
+          return Promise.resolve(
+            new Response(JSON.stringify({ targets: [] }), { status: 200 }),
+          )
+        }
+        return Promise.resolve(new Response('{}', { status: 200 }))
+      })
+    vi.stubGlobal('fetch', fetchMock)
+    const user = userEvent.setup()
+    render(<App />)
+
+    await user.type(
+      await screen.findByLabelText('New user email'),
+      createdUser.email,
+    )
+    await user.type(
+      screen.getByLabelText('Temporary password'),
+      'temporary password',
+    )
+    await user.click(screen.getByRole('button', { name: 'Create user' }))
+
+    expect(await screen.findByText(createdUser.email)).toBeInTheDocument()
+    const createOptions = fetchMock.mock.calls.find(
+      ([input, options]) =>
+        String(input) === '/api/v1/admin/users' &&
+        (options as RequestInit | undefined)?.method === 'POST',
+    )?.[1] as RequestInit
+    expect(JSON.parse(String(createOptions.body))).toEqual({
+      email: createdUser.email,
+      password: 'temporary password',
+      role: 'member',
+    })
   })
 
   it('reports when the API and database are ready', async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn().mockResolvedValue(new Response('{}', { status: 200 })),
+      vi.fn().mockImplementation((input: RequestInfo | URL) => {
+        if (String(input) === '/api/v1/auth/session') {
+          return Promise.resolve(sessionResponse())
+        }
+        if (String(input) === '/api/v1/targets') {
+          return Promise.resolve(
+            new Response(JSON.stringify({ targets: [] }), { status: 200 }),
+          )
+        }
+        return Promise.resolve(new Response('{}', { status: 200 }))
+      }),
     )
 
     render(<App />)
@@ -43,7 +222,17 @@ describe('App', () => {
   it('uses a safe generic message when readiness fails', async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn().mockRejectedValue(new Error('internal detail')),
+      vi.fn().mockImplementation((input: RequestInfo | URL) => {
+        if (String(input) === '/api/v1/auth/session') {
+          return Promise.resolve(sessionResponse())
+        }
+        if (String(input) === '/api/v1/targets') {
+          return Promise.resolve(
+            new Response(JSON.stringify({ targets: [] }), { status: 200 }),
+          )
+        }
+        return Promise.reject(new Error('internal detail'))
+      }),
     )
 
     render(<App />)
@@ -56,6 +245,9 @@ describe('App', () => {
 
   it('requires authorisation before submitting a target', async () => {
     const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
+      if (String(input) === '/api/v1/auth/session') {
+        return Promise.resolve(sessionResponse())
+      }
       if (String(input).includes('/api/v1/targets')) {
         return Promise.resolve(
           new Response(JSON.stringify({ targets: [] }), { status: 200 }),
@@ -67,7 +259,7 @@ describe('App', () => {
     const user = userEvent.setup()
     render(<App />)
 
-    await user.type(screen.getByLabelText('Display name'), 'Example')
+    await user.type(await screen.findByLabelText('Display name'), 'Example')
     await user.type(screen.getByLabelText('Target URL'), 'https://example.com')
     await user.click(screen.getByRole('button', { name: 'Register target' }))
 
@@ -99,6 +291,9 @@ describe('App', () => {
       .fn()
       .mockImplementation((input: RequestInfo | URL, options?: RequestInit) => {
         const path = String(input)
+        if (path === '/api/v1/auth/session') {
+          return Promise.resolve(sessionResponse())
+        }
         if (path === '/health/ready') {
           return Promise.resolve(new Response('{}', { status: 200 }))
         }
@@ -118,7 +313,7 @@ describe('App', () => {
     const user = userEvent.setup()
     render(<App />)
 
-    await user.type(screen.getByLabelText('Display name'), 'Example')
+    await user.type(await screen.findByLabelText('Display name'), 'Example')
     await user.type(screen.getByLabelText('Target URL'), 'https://example.com')
     await user.click(screen.getByLabelText(/I confirm that I own this target/))
     await user.click(screen.getByRole('button', { name: 'Register target' }))
@@ -132,6 +327,9 @@ describe('App', () => {
     const fetchMock = vi
       .fn()
       .mockImplementation((input: RequestInfo | URL, options?: RequestInit) => {
+        if (String(input) === '/api/v1/auth/session') {
+          return Promise.resolve(sessionResponse())
+        }
         if (options?.method === 'POST') {
           return Promise.resolve(
             new Response('postgres password=secret', { status: 500 }),
@@ -148,7 +346,7 @@ describe('App', () => {
     const user = userEvent.setup()
     render(<App />)
 
-    await user.type(screen.getByLabelText('Display name'), 'Example')
+    await user.type(await screen.findByLabelText('Display name'), 'Example')
     await user.type(screen.getByLabelText('Target URL'), 'https://example.com')
     await user.click(screen.getByLabelText(/I confirm that I own this target/))
     await user.click(screen.getByRole('button', { name: 'Register target' }))
@@ -246,6 +444,9 @@ describe('App', () => {
       .fn()
       .mockImplementation((input: RequestInfo | URL, options?: RequestInit) => {
         const path = String(input)
+        if (path === '/api/v1/auth/session') {
+          return Promise.resolve(sessionResponse())
+        }
         if (path === '/health/ready') {
           return Promise.resolve(new Response('{}', { status: 200 }))
         }
@@ -361,6 +562,9 @@ describe('App', () => {
         .mockImplementation(
           (input: RequestInfo | URL, options?: RequestInit) => {
             const path = String(input)
+            if (path === '/api/v1/auth/session') {
+              return Promise.resolve(sessionResponse())
+            }
             if (path === '/health/ready') {
               return Promise.resolve(new Response('{}', { status: 200 }))
             }

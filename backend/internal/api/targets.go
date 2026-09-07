@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/webguard-auditor/webguard-auditor/backend/internal/auth"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/target"
 )
 
@@ -67,11 +68,15 @@ func (handler *TargetHandler) Create(w http.ResponseWriter, request *http.Reques
 		return
 	}
 
+	owner := input.Owner
+	if _, authenticated := auth.UserFromContext(request.Context()); authenticated {
+		owner = nil
+	}
 	params, err := target.NewCreateParams(target.RegistrationInput{
 		DisplayName:            input.DisplayName,
 		URL:                    input.URL,
 		Environment:            input.Environment,
-		Owner:                  input.Owner,
+		Owner:                  owner,
 		AuthorisationConfirmed: input.AuthorisationConfirmed,
 	})
 	if err != nil {

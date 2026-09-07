@@ -11,8 +11,10 @@ import (
 	"time"
 
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/api"
+	"github.com/webguard-auditor/webguard-auditor/backend/internal/auth"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/config"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/database"
+	"github.com/webguard-auditor/webguard-auditor/backend/internal/ratelimit"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/rules"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/scan"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/scanner/cors"
@@ -42,19 +44,59 @@ func main() {
 	}
 	defer pool.Close()
 
-	targetRepository := target.NewRepository(pool)
-	scanRepository := scan.NewRepository(pool)
+	authStore, err := auth.NewPostgresStore(pool)
+	if err != nil {
+		logger.Error("authentication store could not be created")
+		os.Exit(1)
+	}
+	authService, err := auth.NewService(authStore, cfg.SessionDuration)
+	if err != nil {
+		logger.Error("authentication service configuration rejected")
+		os.Exit(1)
+	}
+	if !cfg.BootstrapEnabled {
+		logger.Error("bootstrap administrator configuration is required")
+		os.Exit(1)
+	}
+	if _, err := authService.BootstrapAdmin(startupCtx, auth.Credentials{
+		OrganisationName: cfg.BootstrapOrganisation,
+		Email:            cfg.BootstrapEmail,
+		DisplayName:      cfg.BootstrapDisplayName,
+		Password:         cfg.BootstrapPassword,
+	}); err != nil {
+		logger.Error("bootstrap administrator provisioning failed")
+		os.Exit(1)
+	}
+
+	targetRepository := target.NewAuthenticatedRepository(pool)
+	scanRepository := scan.NewAuthenticatedRepository(pool)
 	resolver, err := scannerdns.NewNetResolver(cfg.ScannerDNS)
 	if err != nil {
 		logger.Error("scanner DNS configuration rejected")
 		os.Exit(1)
 	}
-	destinationValidator, err := validation.NewDestinationValidator(resolver)
+	destinationValidator, err := validation.NewDestinationValidatorWithDemoHost(
+		resolver,
+		cfg.ScannerDemoHost,
+	)
 	if err != nil {
 		logger.Error("scanner destination validator could not be created")
 		os.Exit(1)
 	}
-	httpClient, err := scannerhttp.New(cfg.ScannerHTTP)
+	var httpClient *scannerhttp.Client
+	if cfg.ScannerDemoHost == "" {
+		httpClient, err = scannerhttp.New(cfg.ScannerHTTP)
+	} else {
+		var rootPEM []byte
+		rootPEM, err = os.ReadFile(cfg.ScannerDemoCAFile)
+		if err == nil {
+			httpClient, err = scannerhttp.NewWithDemoRootCAPEM(
+				cfg.ScannerHTTP,
+				cfg.ScannerDemoHost,
+				rootPEM,
+			)
+		}
+	}
 	if err != nil {
 		logger.Error("scanner HTTP configuration rejected")
 		os.Exit(1)
@@ -95,11 +137,27 @@ func main() {
 
 	server := &http.Server{
 		Addr: cfg.HTTPAddress,
-		Handler: api.NewRouterWithScans(
+		Handler: api.NewAuthenticatedRouterWithRateLimits(
 			pool,
 			targetRepository,
 			scanRepository,
 			scanService,
+			authService,
+			api.CookieSettings{
+				Name:     cfg.SessionCookieName,
+				Domain:   cfg.SessionCookieDomain,
+				Secure:   cfg.SessionCookieSecure,
+				SameSite: sameSite(cfg.SessionCookieSameSite),
+				MaxAge:   cfg.SessionDuration,
+			},
+			api.RateLimits{
+				Limiter:            ratelimit.New(cfg.RateLimitMaxEntries),
+				LoginAttempts:      cfg.LoginRateAttempts,
+				LoginWindow:        cfg.LoginRateWindow,
+				ScanAttempts:       cfg.ScanRateAttempts,
+				ScanWindow:         cfg.ScanRateWindow,
+				ScanTargetCooldown: cfg.ScanTargetCooldown,
+			},
 			cfg.DatabasePingTimeout,
 			logger,
 		),
@@ -123,5 +181,16 @@ func main() {
 	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		logger.Error("API server failed", "error", err.Error())
 		os.Exit(1)
+	}
+}
+
+func sameSite(value string) http.SameSite {
+	switch value {
+	case "lax":
+		return http.SameSiteLaxMode
+	case "none":
+		return http.SameSiteNoneMode
+	default:
+		return http.SameSiteStrictMode
 	}
 }

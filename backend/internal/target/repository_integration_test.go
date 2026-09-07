@@ -32,19 +32,21 @@ func TestPhase2Database(t *testing.T) {
 	}
 	defer pool.Close()
 
-	t.Run("latest migration rolls back and reapplies without removing prior tables", func(t *testing.T) {
+	t.Run("identity migration rolls back and reapplies without removing prior tables", func(t *testing.T) {
 		if err := database.Migrate(ctx, databaseURL, database.MigrateDown); err != nil {
 			t.Fatalf("roll back migration: %v", err)
 		}
 
-		var scoreTable pgtype.Text
-		if err := pool.QueryRow(ctx, "SELECT to_regclass('public.scan_score_snapshots')::text").Scan(&scoreTable); err != nil {
+		var usersTable pgtype.Text
+		if err := pool.QueryRow(ctx, "SELECT to_regclass('public.users')::text").Scan(&usersTable); err != nil {
 			t.Fatalf("inspect rolled-back schema: %v", err)
 		}
-		if scoreTable.Valid {
-			t.Fatal("score snapshots table still exists after rolling back migration 6")
+		if usersTable.Valid {
+			t.Fatal("users table still exists after rolling back migration 7")
 		}
-		for _, table := range []string{"targets", "scans", "findings", "tls_certificate_observations"} {
+		for _, table := range []string{
+			"targets", "scans", "findings", "tls_certificate_observations", "scan_score_snapshots",
+		} {
 			var retainedTable pgtype.Text
 			if err := pool.QueryRow(
 				ctx,
@@ -54,7 +56,7 @@ func TestPhase2Database(t *testing.T) {
 				t.Fatalf("inspect retained %s schema: %v", table, err)
 			}
 			if !retainedTable.Valid {
-				t.Fatalf("rolling back migration 6 unexpectedly removed %s", table)
+				t.Fatalf("rolling back migration 7 unexpectedly removed %s", table)
 			}
 		}
 

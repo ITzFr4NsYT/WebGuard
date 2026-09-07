@@ -37,6 +37,8 @@ type Scan struct {
 	PublicID        uuid.UUID
 	TargetID        int64
 	TargetPublicID  uuid.UUID
+	OrganisationID  uuid.UUID
+	OwnerUserID     uuid.UUID
 	Status          Status
 	InitialURL      string
 	FinalURL        *string

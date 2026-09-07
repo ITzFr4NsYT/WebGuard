@@ -974,3 +974,231 @@ Linked controls remain Implemented rather than Verified, and TM-007 remains
 Partially Mitigated. Phase 17 — Export and Reporting is next in the plan but is
 not assigned. Work stops at this boundary. This record does not claim a Phase
 16 commit or human review.
+
+---
+
+## Security Review SR-026-10 — Phase 17 Export and Reporting
+
+**Date:** 2026-07-28
+**Reviewer:** AI-assisted implementation review; subsequent human review
+completed 2026-07-28
+**Scope:** `backend/internal/reports`, export API routes and response headers,
+and frontend export actions
+
+### Result
+
+No critical, high, or medium defect was identified in the reviewed Phase 17
+scope. Exports are limited to completed persisted scans. The shared report
+model omits internal scan error fields and complete cookie values, defensively
+redacts sensitive response headers, and preserves bounded structured finding
+evidence.
+
+CSV output uses the standard encoder and prefixes cells whose first
+non-whitespace character is `=`, `+`, `-`, or `@`. Printable HTML is generated
+with `html/template`; target-controlled strings are encoded, scripts are not
+included, and the response applies `nosniff` plus a restrictive CSP. API errors
+use the existing stable generic envelope.
+
+### Verification evidence and boundaries
+
+- Focused report and API tests passed for JSON evidence/redaction, CSV formula
+  neutralisation, HTML injection encoding, response headers, incomplete scans,
+  and sanitised internal errors.
+- Focused frontend tests passed for encoded download URLs, print mode, and
+  completed-scan gating; typecheck and IDE diagnostics passed.
+- Manual spreadsheet inspection and subsequent human security review were
+  confirmed complete on 2026-07-28. The live Phase 18 flow later supplied a
+  real PostgreSQL export integration. Hosted CI remains pending.
+- Authentication and export object-level access checks remain deferred to
+  Phase 19; deployment remains loopback-only.
+
+---
+
+## Security Review SR-026-11 — Phase 18 Demonstration Target
+
+**Date:** 2026-07-28
+**Reviewer:** AI-assisted implementation review; subsequent human review
+completed 2026-07-28
+**Scope:** demo-target runtime TLS/profile service, Compose isolation, demo
+configuration, destination validation, custom CA trust, and live demo flow
+
+### Result
+
+No critical, high, or medium defect was identified in the reviewed Phase 18
+scope. The normal scanner policy remains public-target-only by default. Private
+demo candidates require two independently enforced conditions: an exact,
+normalised configured hostname in the destination validator and the same exact
+hostname in the strict HTTP client. Only private and unique-local DNS
+candidates receive the exception; loopback, metadata, IP literals, unrelated
+hosts, malformed configuration, and off-host redirects remain blocked.
+
+The demo TLS connection retains hostname and chain verification against a
+runtime-generated local CA. The private CA/server keys remain in demo process
+memory; only the public CA certificate enters a Compose volume. The target runs
+as non-root with dropped capabilities, a read-only root filesystem, loopback
+host bindings, and no real secrets.
+
+### Verification evidence and boundaries
+
+- Focused tests passed for exact-host/private acceptance, other-private and
+  metadata denial, paired fail-closed configuration, custom-root validation,
+  TLS hostname verification, generated certificate verification, profile
+  contracts, redirect behavior, CORS behavior, and comparison switching.
+- The gated live Compose test completed weak and secure scans of one target,
+  observed score/finding improvement, compared resolved findings, and
+  generated an export.
+- Full local Go/frontend/demo, PostgreSQL, vulnerability, Compose image/health,
+  secret, diff, and IDE checks passed.
+- Enabling demo settings outside the isolated local environment remains an
+  explicit deployment risk. Subsequent human review was confirmed complete on
+  2026-07-28; hosted CI remains pending and the application remains
+  loopback-only.
+
+---
+
+## Security Review SR-026-12 — Phase 19 Identity and Access Control
+
+**Date:** 2026-07-28
+**Reviewer:** Read-only AI-assisted adversarial review; no human review claimed
+**Scope:** Local authentication, sessions/CSRF, bootstrap and administration,
+migration 7 ownership adoption, audit events, target/scan/compare/export
+authorisation, and authenticated frontend flows
+
+### Result
+
+No critical, high, or medium issue was identified in the reviewed Phase 19
+scope. Passwords use Argon2id. Session and CSRF credentials are opaque and only
+their hashes are stored; CSRF state rotates. The HttpOnly session cookie
+defaults to `Secure` and `SameSite=Strict`. Admin/member RBAC and repository-
+level organisation/user predicates protect targets, scans, comparisons, and
+exports, and ownership for new records is derived from the authenticated server
+session rather than client input.
+
+Migration 7 introduces organisations, users, sessions, audit events, and
+ownership constraints while adopting legacy records under deterministic legacy
+identities. The bootstrap administrator and user/session operations create
+audit evidence. The frontend provides login and same-organisation admin user
+management.
+
+### Verification evidence
+
+- Auth unit and configuration tests passed.
+- Target and scan tenant PostgreSQL integration tests passed.
+- `TestPhase19AuthenticatedRouterPostgresOwnership` passed against real HTTP
+  and PostgreSQL for same-user, cross-user, and cross-organisation target,
+  scan, comparison, and export access, including CSRF enforcement.
+- Full Go tests, vet, and builds passed; frontend checks and Vitest 27/27
+  passed; live Playwright passed 1/1; Compose builds and health checks passed.
+
+### Low caveats and status
+
+- Loopback Compose defaults use predictable bootstrap credentials and
+  explicitly disable the `Secure` cookie flag for plain HTTP. They are not
+  suitable for shared or hosted use.
+- Globally unique email addresses can provide an admin-level account-existence
+  signal during user creation.
+- Login and scan rate limiting are deferred to Phase 21.
+- A focused bootstrap-conflict regression test remains absent.
+- SR-020 and TM-012 have local implementation and test evidence but are not
+  Verified because human review and hosted CI remain absent.
+
+---
+
+## Security Review SR-026-13 — Phase 20 CI Security Gates
+
+**Date:** 2026-07-28
+**Reviewer:** AI-assisted implementation/evidence review; no human review or
+hosted-CI execution claimed
+**Scope:** `.github/workflows/ci.yml`, pinned build inputs, quality/security
+gates, artifact checks, container scanning, and SBOM publication
+
+### Result
+
+Phase 20 defines blocking formatting, lint, typecheck, unit/integration,
+Playwright, build, and artifact checks. Staticcheck is pinned to
+`v0.8.0-rc.1`; Gosec `v2.28.0` blocks high-severity/high-confidence issues;
+govulncheck and `npm audit --audit-level=high` gate dependency risk. Gitleaks
+action `v3.0.0` runs on Node 24 with comments disabled.
+
+Container jobs use digest-pinned Go, Alpine, Node, and PostgreSQL images. Trivy
+`v0.65.0` blocks HIGH/CRITICAL findings, including unfixed findings. Syft
+`v1.49.0` generates validated SPDX JSON SBOMs uploaded for 14 days. GitHub
+Actions are commit-pinned. Narrow Staticcheck accepts are limited to read-only
+DSA inspection (`SA1019`) and an intentional nil-context regression fixture
+(`SA1012`).
+
+### Verification evidence and boundaries
+
+- Workflow/actionlint/YAML validation was reported passed earlier.
+- Staticcheck passes; Gosec reports 0 issues.
+- Govulncheck reports 0 called vulnerabilities; one vulnerability in a
+  required module is reported as not called.
+- npm audit reports 0 vulnerabilities.
+- Docker Gitleaks 8.28.0 scanned the final working tree with `--no-git
+  --redact` and found no leaks.
+- Compose configuration, digest-pinned image builds/health, live Playwright
+  1/1, and `git diff --check` pass.
+- Local Trivy, SPDX SBOM generation, and Gitleaks v3 execution are not claimed.
+  Hosted CI and human review remain pending.
+- The frontend container is a loopback Vite development image, not a production
+  deployment artifact.
+- SR-025 is Implemented at the local boundary, not Verified.
+
+---
+
+## Security Review SR-026-14 — Phase 21 Final Security Hardening
+
+**Date:** 2026-07-28
+
+**Reviewer:** AI-assisted adversarial review; no human review or hosted-CI
+execution claimed
+
+**Scope:** SSRF, DNS rebinding, redirects, TLS, proxy inheritance, request
+limits, rate limiting, stored XSS, log/CSV injection, cookie redaction, SQL
+injection, error leakage, authentication, object authorisation, dependencies,
+containers, and controlled-release configuration
+
+### Result
+
+No critical or high finding was identified. The review found two medium defects
+in the initial Phase 21 limiter implementation:
+
+1. A global account-attempt bucket was consumed before authentication, allowing
+   failed attempts to lock out a valid credential.
+2. Global target/cooldown scan buckets were consumed before target
+   authorisation, allowing a user with a discovered UUID to consume another
+   user's quota.
+
+Both were corrected in the same phase. Direct-peer IP limits are applied before
+authentication; account buckets record invalid credentials while successful
+credentials remain available. Scan target and cooldown keys are scoped by the
+authenticated user, while independent user and source-IP windows remain.
+Regression tests prove successful-login availability and cross-user quota
+isolation. The deferred bootstrap-conflict PostgreSQL regression and
+authenticated/CSRF-aware demo integration were also added.
+
+The review found no validated medium-or-higher defect in the existing
+destination validation, DNS pinning, redirect validation, TLS/hostname checks,
+no-proxy client, bounded scanner requests, React text rendering, report
+encoding, CSV neutralisation, cookie-value exclusion, parameterised SQL,
+sanitised API errors, hashed sessions/CSRF, or repository-level ownership
+predicates.
+
+### Residual risks and evidence boundary
+
+- Limiter state is bounded and process-local. Multiple API replicas multiply
+  effective limits, and oldest-entry eviction can reset an older bucket under
+  high-cardinality churn.
+- Direct peer addresses are used deliberately; forwarded headers are ignored.
+  A reverse-proxy deployment needs an explicit trusted-proxy design.
+- The one-second controlled-demo cooldown is primarily a duplicate-submission
+  guard; the ten-per-hour dimensions provide the stronger sustained limit.
+- Loopback Compose still uses predictable demo credentials, plain HTTP cookies,
+  PostgreSQL without TLS, and a Vite development server. It is not a hosted
+  production artifact.
+- The API has header and idle timeouts but no separate whole-request-body
+  timeout. Current JSON decoding is bounded and the release remains loopback
+  only; hosted exposure requires reassessment.
+- Local focused tests passed. Human review, hosted CI, local Trivy/SBOM, and
+  Gitleaks v3 evidence remain unclaimed, so affected controls remain
+  Implemented rather than Verified.

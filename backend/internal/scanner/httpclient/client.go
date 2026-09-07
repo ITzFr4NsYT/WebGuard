@@ -29,7 +29,10 @@ const (
 	MaximumResponseBodyBytes     = 10 << 20
 )
 
-var ErrInvalidOptions = errors.New("outbound HTTP client options are invalid")
+var (
+	ErrInvalidOptions = errors.New("outbound HTTP client options are invalid")
+	ErrInvalidRootCA  = errors.New("outbound HTTP client root CA is invalid")
+)
 
 const MaximumControlledHeaderValueBytes = 1024
 
@@ -122,9 +125,11 @@ func (err *connectionFailure) Unwrap() error {
 }
 
 type Client struct {
-	options Options
-	dial    dialContextFunc
-	roots   *x509.CertPool
+	options  Options
+	dial     dialContextFunc
+	roots    *x509.CertPool
+	rootHost string
+	demoHost string
 }
 
 func New(options Options) (*Client, error) {
@@ -136,6 +141,44 @@ func New(options Options) (*Client, error) {
 		options: options,
 		dial:    dialer.DialContext,
 	}, nil
+}
+
+// NewWithRootCAPEM extends the platform trust store with a development-only
+// root. TLS hostname verification remains enabled for every request.
+func NewWithRootCAPEM(options Options, rootPEM []byte) (*Client, error) {
+	client, err := New(options)
+	if err != nil {
+		return nil, err
+	}
+	if len(rootPEM) == 0 {
+		return nil, ErrInvalidRootCA
+	}
+	roots, err := x509.SystemCertPool()
+	if err != nil || roots == nil {
+		roots = x509.NewCertPool()
+	}
+	if !roots.AppendCertsFromPEM(rootPEM) {
+		return nil, ErrInvalidRootCA
+	}
+	client.roots = roots
+	return client, nil
+}
+
+// NewWithDemoRootCAPEM additionally permits private candidates only when both
+// the destination snapshot and request URL use the exact configured demo host.
+func NewWithDemoRootCAPEM(options Options, demoHost string, rootPEM []byte) (*Client, error) {
+	normalised, err := target.NormaliseURL("https://" + demoHost)
+	if err != nil || normalised.Hostname != demoHost || demoHost == "localhost" ||
+		strings.HasSuffix(demoHost, ".localhost") {
+		return nil, ErrInvalidRootCA
+	}
+	client, err := NewWithRootCAPEM(options, rootPEM)
+	if err != nil {
+		return nil, err
+	}
+	client.rootHost = demoHost
+	client.demoHost = demoHost
+	return client, nil
 }
 
 func validateOptions(options Options) error {
@@ -206,7 +249,7 @@ func (client *Client) do(
 		Hostname:   destination.Hostname,
 		Candidates: append([]netip.Addr(nil), destination.Candidates...),
 	}
-	parsed, port, err := validateRequest(rawURL, snapshot)
+	parsed, port, err := client.validateRequest(rawURL, snapshot)
 	if err != nil {
 		return Result{}, &RequestError{Code: ErrorInvalidRequest, cause: err}
 	}
@@ -320,10 +363,14 @@ func (client *Client) transport(
 	port string,
 	onConnected func(netip.Addr),
 ) *http.Transport {
+	var roots *x509.CertPool
+	if client.rootHost == "" || client.rootHost == destination.Hostname {
+		roots = client.roots
+	}
 	tlsConfig := &tls.Config{
 		MinVersion: tls.VersionTLS12,
 		ServerName: destination.Hostname,
-		RootCAs:    client.roots,
+		RootCAs:    roots,
 	}
 	return &http.Transport{
 		Proxy:                  nil,
@@ -372,13 +419,20 @@ func (client *Client) pinnedDialer(
 	}
 }
 
-func validateRequest(rawURL string, destination validation.ValidatedDestination) (*url.URL, string, error) {
+func (client *Client) validateRequest(
+	rawURL string,
+	destination validation.ValidatedDestination,
+) (*url.URL, string, error) {
 	if destination.Hostname == "" || len(destination.Candidates) == 0 {
 		return nil, "", errors.New("validated destination is incomplete")
 	}
 	for _, candidate := range destination.Candidates {
 		classification := validation.ClassifyIP(candidate.String())
-		if !candidate.IsValid() || !classification.Allowed || classification.Address != candidate {
+		demoPrivate := destination.Hostname == client.demoHost &&
+			(classification.Reason == validation.IPReasonPrivate ||
+				classification.Reason == validation.IPReasonUniqueLocal)
+		if !candidate.IsValid() || (!classification.Allowed && !demoPrivate) ||
+			classification.Address != candidate {
 			return nil, "", errors.New("connection candidate does not satisfy destination policy")
 		}
 	}

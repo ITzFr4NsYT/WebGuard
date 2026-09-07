@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -49,6 +50,68 @@ func TestNewRejectsUnsafeOptions(t *testing.T) {
 				t.Fatalf("New(%#v) = (%#v, %v), want invalid options", options, client, err)
 			}
 		})
+	}
+}
+
+func TestNewWithRootCAPEMValidatesAndLoadsCertificate(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer server.Close()
+	rootPEM := pem.EncodeToMemory(&pem.Block{
+		Type:  "CERTIFICATE",
+		Bytes: server.Certificate().Raw,
+	})
+	client, err := NewWithRootCAPEM(testOptions(), rootPEM)
+	if err != nil || client.roots == nil {
+		t.Fatalf("NewWithRootCAPEM() = (%#v, %v)", client, err)
+	}
+	if _, err := NewWithRootCAPEM(testOptions(), []byte("not a certificate")); !errors.Is(err, ErrInvalidRootCA) {
+		t.Fatalf("invalid root error = %v", err)
+	}
+}
+
+func TestDemoClientAllowsOnlyExactPrivateDemoHost(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		writer.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	rootPEM := pem.EncodeToMemory(&pem.Block{
+		Type:  "CERTIFICATE",
+		Bytes: server.Certificate().Raw,
+	})
+	client, err := NewWithDemoRootCAPEM(testOptions(), "example.com", rootPEM)
+	if err != nil {
+		t.Fatalf("NewWithDemoRootCAPEM: %v", err)
+	}
+	client.dial = recordingServerDialer(nil, server.Listener.Addr().String())
+	if _, err := client.Do(
+		context.Background(),
+		http.MethodGet,
+		"https://example.com/",
+		validatedDestination("example.com", "10.0.0.8"),
+	); err != nil {
+		t.Fatalf("exact demo request: %v", err)
+	}
+	if _, err := client.Do(
+		context.Background(),
+		http.MethodGet,
+		"https://other.example/",
+		validatedDestination("other.example", "10.0.0.8"),
+	); err == nil {
+		t.Fatal("private non-demo request was accepted")
+	}
+
+	scoped, err := NewWithDemoRootCAPEM(testOptions(), "other.example", rootPEM)
+	if err != nil {
+		t.Fatalf("NewWithDemoRootCAPEM scoped client: %v", err)
+	}
+	scoped.dial = recordingServerDialer(nil, server.Listener.Addr().String())
+	if _, err := scoped.Do(
+		context.Background(),
+		http.MethodGet,
+		"https://example.com/",
+		validatedDestination("example.com", "8.8.8.8"),
+	); err == nil {
+		t.Fatal("demo root CA was trusted for a non-demo hostname")
 	}
 }
 

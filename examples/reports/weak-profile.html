@@ -1,0 +1,294 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WebGuard report — Phase 22 example report</title>
+  <style>
+    :root { color-scheme: light; font-family: system-ui, sans-serif; color: #172033; background: #fff; }
+    body { max-width: 1080px; margin: 0 auto; padding: 2rem; line-height: 1.5; }
+    header, section { margin-bottom: 2rem; }
+    h1, h2, h3 { line-height: 1.2; }
+    .summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: 1rem; }
+    .card { border: 1px solid #cbd2df; border-radius: .5rem; padding: 1rem; }
+    .score { font-size: 2rem; font-weight: 700; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { border: 1px solid #cbd2df; padding: .5rem; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+    th { background: #f1f4f8; }
+    .finding { border: 1px solid #cbd2df; border-radius: .5rem; padding: 1rem; margin: 0 0 1rem; break-inside: avoid; }
+    .meta { color: #4c5870; }
+    code { white-space: pre-wrap; overflow-wrap: anywhere; }
+    .disclaimer { border-left: .25rem solid #68748a; padding-left: 1rem; }
+    @media print {
+      body { max-width: none; padding: 0; font-size: 10pt; }
+      a { color: inherit; text-decoration: none; }
+      .finding { break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <p>WebGuard Auditor</p>
+    <h1>Security configuration report</h1>
+    <p><strong>Phase 22 example report</strong><br>https://demo-target:8443/profile/comparison</p>
+    <p class="meta">Scan a083d7c0-6ba1-408d-a007-cb3fc4c9d0d3 · started 2026-07-28T03:22:24Z · generated 2026-07-28T03:22:24Z</p>
+  </header>
+
+  <section aria-labelledby="executive-summary">
+    <h2 id="executive-summary">Executive summary</h2>
+    <div class="summary">
+      <div class="card"><div class="score">8/100</div><div>Observed posture score</div></div>
+      <div class="card"><div class="score">22</div><div>Technical findings</div></div>
+      <div class="card"><strong>local-demo</strong><div>Target environment</div></div>
+    </div>
+    <p class="disclaimer">This report describes bounded observations made at one point in time. It is not proof that the target is secure and does not replace a risk-led security assessment.</p>
+  </section>
+
+  
+  <section aria-labelledby="score-breakdown">
+    <h2 id="score-breakdown">Score breakdown</h2>
+    <table>
+      <thead><tr><th>Category</th><th>Score</th></tr></thead>
+      <tbody><tr><td>transport_security</td><td>97/100</td></tr><tr><td>browser_protections</td><td>64/100</td></tr><tr><td>cookie_security</td><td>89/100</td></tr><tr><td>cross_origin_security</td><td>58/100</td></tr><tr><td>information_exposure</td><td>100/100</td></tr><tr><td>tls_configuration</td><td>100/100</td></tr></tbody>
+    </table>
+  </section>
+  
+
+  <section aria-labelledby="technical-findings">
+    <h2 id="technical-findings">Technical findings</h2>
+    
+      
+      <article class="finding">
+        <h3>Cookie is missing the HttpOnly attribute</h3>
+        <p class="meta">low · medium confidence · cookie.missing_http_only@1.0.0</p>
+        <p><strong>Affected URL:</strong> https://demo-target:8443/profile/comparison</p>
+        <p><strong>Evidence:</strong> <code>{&#34;domain_scope&#34;:&#34;host-only&#34;,&#34;http_only&#34;:&#34;false&#34;,&#34;name&#34;:&#34;demo_session&#34;,&#34;path_scope&#34;:&#34;/&#34;,&#34;same_site&#34;:&#34;none&#34;,&#34;secure&#34;:&#34;false&#34;,&#34;source_url&#34;:&#34;https://demo-target:8443/profile/comparison&#34;}</code></p>
+        <p><strong>Explanation:</strong> The observed cookie metadata did not include the HttpOnly attribute.</p>
+        <p><strong>Impact:</strong> Script access may increase the impact of a separate script-injection flaw, although some application cookies intentionally require JavaScript access.</p>
+        <p><strong>Recommendation:</strong> Add HttpOnly when client-side scripts do not need to read the cookie.</p>
+      </article>
+      
+      <article class="finding">
+        <h3>Cookie is missing the Secure attribute</h3>
+        <p class="meta">medium · high confidence · cookie.missing_secure@1.0.0</p>
+        <p><strong>Affected URL:</strong> https://demo-target:8443/profile/comparison</p>
+        <p><strong>Evidence:</strong> <code>{&#34;domain_scope&#34;:&#34;host-only&#34;,&#34;http_only&#34;:&#34;false&#34;,&#34;name&#34;:&#34;demo_session&#34;,&#34;path_scope&#34;:&#34;/&#34;,&#34;same_site&#34;:&#34;none&#34;,&#34;secure&#34;:&#34;false&#34;,&#34;source_url&#34;:&#34;https://demo-target:8443/profile/comparison&#34;}</code></p>
+        <p><strong>Explanation:</strong> The observed cookie metadata did not include the Secure attribute.</p>
+        <p><strong>Impact:</strong> Without Secure, a user agent may send the cookie over an unencrypted HTTP connection.</p>
+        <p><strong>Recommendation:</strong> Add the Secure attribute and serve the cookie only over HTTPS.</p>
+      </article>
+      
+      <article class="finding">
+        <h3>Cookie uses the root Path scope</h3>
+        <p class="meta">info · medium confidence · cookie.root_path@1.0.0</p>
+        <p><strong>Affected URL:</strong> https://demo-target:8443/profile/comparison</p>
+        <p><strong>Evidence:</strong> <code>{&#34;domain_scope&#34;:&#34;host-only&#34;,&#34;http_only&#34;:&#34;false&#34;,&#34;name&#34;:&#34;demo_session&#34;,&#34;path_scope&#34;:&#34;/&#34;,&#34;same_site&#34;:&#34;none&#34;,&#34;secure&#34;:&#34;false&#34;,&#34;source_url&#34;:&#34;https://demo-target:8443/profile/comparison&#34;}</code></p>
+        <p><strong>Explanation:</strong> The observed cookie was explicitly scoped to the root path.</p>
+        <p><strong>Impact:</strong> The cookie is available to every path on the host, which may be broader than necessary.</p>
+        <p><strong>Recommendation:</strong> Use the narrowest practical Path when the cookie is needed by only part of the application.</p>
+      </article>
+      
+      <article class="finding">
+        <h3>SameSite=None cookie is missing Secure</h3>
+        <p class="meta">medium · high confidence · cookie.same_site_none_without_secure@1.0.0</p>
+        <p><strong>Affected URL:</strong> https://demo-target:8443/profile/comparison</p>
+        <p><strong>Evidence:</strong> <code>{&#34;domain_scope&#34;:&#34;host-only&#34;,&#34;http_only&#34;:&#34;false&#34;,&#34;name&#34;:&#34;demo_session&#34;,&#34;path_scope&#34;:&#34;/&#34;,&#34;same_site&#34;:&#34;none&#34;,&#34;secure&#34;:&#34;false&#34;,&#34;source_url&#34;:&#34;https://demo-target:8443/profile/comparison&#34;}</code></p>
+        <p><strong>Explanation:</strong> The observed cookie declared SameSite=None without the required Secure attribute.</p>
+        <p><strong>Impact:</strong> Modern user agents may reject this cookie; older behavior can also expose it on unencrypted requests.</p>
+        <p><strong>Recommendation:</strong> Add Secure to every SameSite=None cookie and serve it only over HTTPS.</p>
+      </article>
+      
+      <article class="finding">
+        <h3>CORS reflects an arbitrary origin</h3>
+        <p class="meta">high · high confidence · cors.attacker_origin_reflection@1.0.0</p>
+        <p><strong>Affected URL:</strong> https://demo-target:8443/profile/comparison</p>
+        <p><strong>Evidence:</strong> <code>{&#34;probe_method&#34;:&#34;GET&#34;,&#34;probe_origin&#34;:&#34;https://attacker.invalid&#34;,&#34;status&#34;:&#34;200&#34;}</code></p>
+        <p><strong>Explanation:</strong> The response reflected the fixed attacker origin as its sole Access-Control-Allow-Origin value. The observation was made using GET with Origin: https://attacker.invalid. The probes were credential-free and unauthenticated, so this route-specific observation does not establish access to authenticated or sensitive data.</p>
+        <p><strong>Impact:</strong> A browser could make credentialed cross-origin responses readable when the user has applicable credentials, but this unauthenticated probe did not verify sensitive content or credential delivery.</p>
+        <p><strong>Recommendation:</strong> Validate Origin against an explicit allowlist and emit Access-Control-Allow-Origin only for trusted origins.</p>
+      </article>
+      
+      <article class="finding">
+        <h3>CORS preflight permits broad headers</h3>
+        <p class="meta">medium · high confidence · cors.broad_allowed_headers@1.0.0</p>
+        <p><strong>Affected URL:</strong> https://demo-target:8443/profile/comparison</p>
+        <p><strong>Evidence:</strong> <code>{&#34;broad_headers&#34;:&#34;AUTHORIZATION&#34;,&#34;probe_method&#34;:&#34;OPTIONS&#34;,&#34;probe_origin&#34;:&#34;https://attacker.invalid&#34;,&#34;status&#34;:&#34;204&#34;}</code></p>
+        <p><strong>Explanation:</strong> The OPTIONS preflight response advertised wildcard or security-sensitive request headers: AUTHORIZATION. The observation was made using OPTIONS with Origin: https://attacker.invalid. The probes were credential-free and unauthenticated, so this route-specific observation does not establish access to authenticated or sensitive data.</p>
+        <p><strong>Impact:</strong> The policy may authorize more cross-origin request headers than this route needs; the probe requested only Content-Type and sent no credentials.</p>
+        <p><strong>Recommendation:</strong> Allow only the cross-origin request headers required by this route.</p>
+      </article>
+      
+      <article class="finding">
+        <h3>CORS preflight permits broad methods</h3>
+        <p class="meta">medium · high confidence · cors.broad_allowed_methods@1.0.0</p>
+        <p><strong>Affected URL:</strong> https://demo-target:8443/profile/comparison</p>
+        <p><strong>Evidence:</strong> <code>{&#34;broad_methods&#34;:&#34;POST,PUT,DELETE&#34;,&#34;probe_method&#34;:&#34;OPTIONS&#34;,&#34;probe_origin&#34;:&#34;https://attacker.invalid&#34;,&#34;status&#34;:&#34;204&#34;}</code></p>
+        <p><strong>Explanation:</strong> The OPTIONS preflight response advertised broad or state-changing methods: POST, PUT, DELETE. The observation was made using OPTIONS with Origin: https://attacker.invalid. The probes were credential-free and unauthenticated, so this route-specific observation does not establish access to authenticated or sensitive data.</p>
+        <p><strong>Impact:</strong> The policy may authorize more cross-origin request methods than this route needs; the probe requested only GET and did not attempt a state-changing operation.</p>
+        <p><strong>Recommendation:</strong> Allow only the cross-origin methods required by this route.</p>
+      </article>
+      
+      <article class="finding">
+        <h3>CORS credentials are enabled</h3>
+        <p class="meta">high · high confidence · cors.credentials_enabled@1.0.0</p>
+        <p><strong>Affected URL:</strong> https://demo-target:8443/profile/comparison</p>
+        <p><strong>Evidence:</strong> <code>{&#34;probe_method&#34;:&#34;GET&#34;,&#34;probe_origin&#34;:&#34;https://attacker.invalid&#34;,&#34;status&#34;:&#34;200&#34;}</code></p>
+        <p><strong>Explanation:</strong> The response enabled CORS credentials. The observation was made using GET with Origin: https://attacker.invalid. The probes were credential-free and unauthenticated, so this route-specific observation does not establish access to authenticated or sensitive data.</p>
+        <p><strong>Impact:</strong> Together with attacker-origin reflection, credentialed cross-origin responses could be readable when a user has applicable credentials.</p>
+        <p><strong>Recommendation:</strong> Enable credentialed CORS only for explicitly trusted origins and routes that require it.</p>
+      </article>
+      
+      <article class="finding">
+        <h3>Dynamic CORS response omits Vary: Origin</h3>
+        <p class="meta">medium · high confidence · cors.missing_vary_origin@1.0.0</p>
+        <p><strong>Affected URL:</strong> https://demo-target:8443/profile/comparison</p>
+        <p><strong>Evidence:</strong> <code>{&#34;baseline_method&#34;:&#34;GET&#34;,&#34;baseline_origin&#34;:&#34;(none)&#34;,&#34;probe_method&#34;:&#34;GET&#34;,&#34;probe_origin&#34;:&#34;https://attacker.invalid&#34;,&#34;status&#34;:&#34;200&#34;,&#34;vary_origin&#34;:&#34;false&#34;}</code></p>
+        <p><strong>Explanation:</strong> The no-Origin final response differed from the GET probe that reflected Origin: https://attacker.invalid, but that probe response did not include Vary: Origin. The observation was made using GET with Origin: https://attacker.invalid. The probes were credential-free and unauthenticated, so this route-specific observation does not establish access to authenticated or sensitive data.</p>
+        <p><strong>Impact:</strong> Shared caches may reuse an origin-specific response for another origin; impact depends on this route&#39;s cacheability and intermediaries.</p>
+        <p><strong>Recommendation:</strong> Add Origin to Vary whenever Access-Control-Allow-Origin changes based on the request Origin.</p>
+      </article>
+      
+      <article class="finding">
+        <h3>CORS permits any origin</h3>
+        <p class="meta">low · high confidence · cors.wildcard_origin@1.0.0</p>
+        <p><strong>Affected URL:</strong> https://demo-target:8443/profile/comparison</p>
+        <p><strong>Evidence:</strong> <code>{&#34;probe_method&#34;:&#34;GET&#34;,&#34;probe_origin&#34;:&#34;(none)&#34;,&#34;status&#34;:&#34;200&#34;}</code></p>
+        <p><strong>Explanation:</strong> The response allowed any origin with Access-Control-Allow-Origin: *. It also sent Access-Control-Allow-Credentials: true, but browsers reject the wildcard-and-credentials combination rather than expose a credentialed response. The observation was made using GET with Origin: (none). The probes were credential-free and unauthenticated, so this route-specific observation does not establish access to authenticated or sensitive data.</p>
+        <p><strong>Impact:</strong> The contradictory policy is misleading and may cause failed CORS requests, but this observation is not evidence of credentialed cross-origin data exposure.</p>
+        <p><strong>Recommendation:</strong> Restrict Access-Control-Allow-Origin to explicitly trusted origins when cross-origin access is not intentionally public.</p>
+      </article>
+      
+      <article class="finding">
+        <h3>Enforced CSP is missing base-uri</h3>
+        <p class="meta">low · high confidence · csp.missing_base_uri@1.0.0</p>
+        <p><strong>Affected URL:</strong> https://demo-target:8443/profile/comparison</p>
+        <p><strong>Evidence:</strong> <code>{&#34;directive&#34;:&#34;base-uri&#34;,&#34;directive_present&#34;:&#34;false&#34;,&#34;enforced_policy_count&#34;:&#34;1&#34;}</code></p>
+        <p><strong>Explanation:</strong> No enforced CSP policy explicitly defined base-uri.</p>
+        <p><strong>Impact:</strong> An explicit restrictive base-uri strengthens CSP as a defence-in-depth control.</p>
+        <p><strong>Recommendation:</strong> Add a restrictive base-uri directive to an enforced Content-Security-Policy.</p>
+      </article>
+      
+      <article class="finding">
+        <h3>Enforced CSP is missing frame-ancestors</h3>
+        <p class="meta">low · high confidence · csp.missing_frame_ancestors@1.0.0</p>
+        <p><strong>Affected URL:</strong> https://demo-target:8443/profile/comparison</p>
+        <p><strong>Evidence:</strong> <code>{&#34;directive&#34;:&#34;frame-ancestors&#34;,&#34;directive_present&#34;:&#34;false&#34;,&#34;enforced_policy_count&#34;:&#34;1&#34;}</code></p>
+        <p><strong>Explanation:</strong> No enforced CSP policy explicitly defined frame-ancestors.</p>
+        <p><strong>Impact:</strong> An explicit restrictive frame-ancestors strengthens CSP as a defence-in-depth control.</p>
+        <p><strong>Recommendation:</strong> Add a restrictive frame-ancestors directive to an enforced Content-Security-Policy.</p>
+      </article>
+      
+      <article class="finding">
+        <h3>CSP permits unsafe dynamic evaluation</h3>
+        <p class="meta">medium · high confidence · csp.unsafe_eval@1.0.0</p>
+        <p><strong>Affected URL:</strong> https://demo-target:8443/profile/comparison</p>
+        <p><strong>Evidence:</strong> <code>{&#34;directive&#34;:&#34;default-src&#34;,&#34;directive_index&#34;:&#34;0&#34;,&#34;header_index&#34;:&#34;0&#34;,&#34;observed_directive&#34;:&#34;default-src * &#39;unsafe-inline&#39; &#39;unsafe-eval&#39;&#34;,&#34;policy_kind&#34;:&#34;enforced&#34;,&#34;source&#34;:&#34;&#39;unsafe-eval&#39;&#34;}</code></p>
+        <p><strong>Explanation:</strong> The default-src directive in a enforced policy contains the observed broad source expression.</p>
+        <p><strong>Impact:</strong> A broad CSP source weakens this defence-in-depth restriction but does not by itself demonstrate an exploitable script injection.</p>
+        <p><strong>Recommendation:</strong> Remove unsafe evaluation keywords and refactor code that requires string-to-code evaluation.</p>
+      </article>
+      
+      <article class="finding">
+        <h3>CSP permits unsafe inline execution</h3>
+        <p class="meta">medium · high confidence · csp.unsafe_inline@1.0.0</p>
+        <p><strong>Affected URL:</strong> https://demo-target:8443/profile/comparison</p>
+        <p><strong>Evidence:</strong> <code>{&#34;directive&#34;:&#34;default-src&#34;,&#34;directive_index&#34;:&#34;0&#34;,&#34;header_index&#34;:&#34;0&#34;,&#34;observed_directive&#34;:&#34;default-src * &#39;unsafe-inline&#39; &#39;unsafe-eval&#39;&#34;,&#34;policy_kind&#34;:&#34;enforced&#34;,&#34;source&#34;:&#34;&#39;unsafe-inline&#39;&#34;}</code></p>
+        <p><strong>Explanation:</strong> The default-src directive in a enforced policy contains the observed broad source expression.</p>
+        <p><strong>Impact:</strong> A broad CSP source weakens this defence-in-depth restriction but does not by itself demonstrate an exploitable script injection.</p>
+        <p><strong>Recommendation:</strong> Remove &#39;unsafe-inline&#39; and use nonces or hashes for necessary inline content.</p>
+      </article>
+      
+      <article class="finding">
+        <h3>CSP contains a wildcard source</h3>
+        <p class="meta">medium · high confidence · csp.wildcard_source@1.0.0</p>
+        <p><strong>Affected URL:</strong> https://demo-target:8443/profile/comparison</p>
+        <p><strong>Evidence:</strong> <code>{&#34;directive&#34;:&#34;default-src&#34;,&#34;directive_index&#34;:&#34;0&#34;,&#34;header_index&#34;:&#34;0&#34;,&#34;observed_directive&#34;:&#34;default-src * &#39;unsafe-inline&#39; &#39;unsafe-eval&#39;&#34;,&#34;policy_kind&#34;:&#34;enforced&#34;,&#34;source&#34;:&#34;*&#34;}</code></p>
+        <p><strong>Explanation:</strong> The default-src directive in a enforced policy contains the observed broad source expression.</p>
+        <p><strong>Impact:</strong> A broad CSP source weakens this defence-in-depth restriction but does not by itself demonstrate an exploitable script injection.</p>
+        <p><strong>Recommendation:</strong> Replace wildcard sources with the smallest explicit set of trusted origins.</p>
+      </article>
+      
+      <article class="finding">
+        <h3>CSP contains a wildcard source</h3>
+        <p class="meta">medium · high confidence · csp.wildcard_source@1.0.0</p>
+        <p><strong>Affected URL:</strong> https://demo-target:8443/profile/comparison</p>
+        <p><strong>Evidence:</strong> <code>{&#34;directive&#34;:&#34;object-src&#34;,&#34;directive_index&#34;:&#34;1&#34;,&#34;header_index&#34;:&#34;0&#34;,&#34;observed_directive&#34;:&#34;object-src *&#34;,&#34;policy_kind&#34;:&#34;enforced&#34;,&#34;source&#34;:&#34;*&#34;}</code></p>
+        <p><strong>Explanation:</strong> The object-src directive in a enforced policy contains the observed broad source expression.</p>
+        <p><strong>Impact:</strong> A broad CSP source weakens this defence-in-depth restriction but does not by itself demonstrate an exploitable script injection.</p>
+        <p><strong>Recommendation:</strong> Replace wildcard sources with the smallest explicit set of trusted origins.</p>
+      </article>
+      
+      <article class="finding">
+        <h3>X-Content-Type-Options is missing or invalid</h3>
+        <p class="meta">low · high confidence · headers.content_type_options@1.0.0</p>
+        <p><strong>Affected URL:</strong> https://demo-target:8443/profile/comparison</p>
+        <p><strong>Evidence:</strong> <code>{&#34;header_present&#34;:&#34;false&#34;}</code></p>
+        <p><strong>Explanation:</strong> The final response did not contain exactly one valid X-Content-Type-Options: nosniff value.</p>
+        <p><strong>Impact:</strong> Without an unambiguous nosniff directive, browsers may perform MIME type sniffing.</p>
+        <p><strong>Recommendation:</strong> Send exactly one X-Content-Type-Options header with the value nosniff.</p>
+      </article>
+      
+      <article class="finding">
+        <h3>Strict-Transport-Security max-age is weak</h3>
+        <p class="meta">low · high confidence · headers.hsts_max_age@1.0.0</p>
+        <p><strong>Affected URL:</strong> https://demo-target:8443/profile/comparison</p>
+        <p><strong>Evidence:</strong> <code>{&#34;max_age_seconds&#34;:&#34;60&#34;,&#34;observed_values&#34;:&#34;[\&#34;max-age=60\&#34;]&#34;,&#34;strong_threshold_seconds&#34;:&#34;31536000&#34;}</code></p>
+        <p><strong>Explanation:</strong> The valid HSTS policy uses max-age=60, below the configured strong threshold of 31536000 seconds.</p>
+        <p><strong>Impact:</strong> A short HSTS lifetime provides a smaller period in which the user agent requires HTTPS.</p>
+        <p><strong>Recommendation:</strong> Set the HSTS max-age to at least 31536000 seconds after validating HTTPS readiness.</p>
+      </article>
+      
+      <article class="finding">
+        <h3>Referrer-Policy is missing, invalid, or weak</h3>
+        <p class="meta">low · high confidence · headers.referrer_policy@1.0.0</p>
+        <p><strong>Affected URL:</strong> https://demo-target:8443/profile/comparison</p>
+        <p><strong>Evidence:</strong> <code>{&#34;header_present&#34;:&#34;false&#34;}</code></p>
+        <p><strong>Explanation:</strong> The final response Referrer-Policy was missing.</p>
+        <p><strong>Impact:</strong> A missing, invalid, or weak policy can disclose more referring URL information than intended.</p>
+        <p><strong>Recommendation:</strong> Send a valid restrictive policy such as no-referrer, same-origin, strict-origin, or strict-origin-when-cross-origin.</p>
+      </article>
+      
+      <article class="finding">
+        <h3>Server header discloses implementation details</h3>
+        <p class="meta">info · high confidence · headers.server_disclosure@1.0.0</p>
+        <p><strong>Affected URL:</strong> https://demo-target:8443/profile/comparison</p>
+        <p><strong>Evidence:</strong> <code>{&#34;observed_values&#34;:&#34;[\&#34;WebGuard-Demo/0.1\&#34;]&#34;}</code></p>
+        <p><strong>Explanation:</strong> The final response disclosed a Server value.</p>
+        <p><strong>Impact:</strong> Technology and version details can provide additional implementation information to an observer.</p>
+        <p><strong>Recommendation:</strong> Remove or minimize this response header when it is not operationally required.</p>
+      </article>
+      
+      <article class="finding">
+        <h3>X-Frame-Options is missing or invalid</h3>
+        <p class="meta">low · high confidence · headers.x_frame_options@1.0.0</p>
+        <p><strong>Affected URL:</strong> https://demo-target:8443/profile/comparison</p>
+        <p><strong>Evidence:</strong> <code>{&#34;header_present&#34;:&#34;false&#34;}</code></p>
+        <p><strong>Explanation:</strong> The final response did not contain exactly one valid X-Frame-Options DENY or SAMEORIGIN value.</p>
+        <p><strong>Impact:</strong> Without an unambiguous framing policy, the response may be allowed to render in an embedding context.</p>
+        <p><strong>Recommendation:</strong> Send exactly one X-Frame-Options header with DENY or SAMEORIGIN.</p>
+      </article>
+      
+      <article class="finding">
+        <h3>X-Powered-By header discloses implementation details</h3>
+        <p class="meta">info · high confidence · headers.x_powered_by_disclosure@1.0.0</p>
+        <p><strong>Affected URL:</strong> https://demo-target:8443/profile/comparison</p>
+        <p><strong>Evidence:</strong> <code>{&#34;observed_values&#34;:&#34;[\&#34;Deliberately-Insecure-Demo\&#34;]&#34;}</code></p>
+        <p><strong>Explanation:</strong> The final response disclosed a X-Powered-By value.</p>
+        <p><strong>Impact:</strong> Technology and version details can provide additional implementation information to an observer.</p>
+        <p><strong>Recommendation:</strong> Remove or minimize this response header when it is not operationally required.</p>
+      </article>
+      
+    
+  </section>
+
+  <section aria-labelledby="methodology">
+    <h2 id="methodology">Methodology</h2>
+    <p>WebGuard performs a bounded, non-invasive HTTP configuration review. It follows validated redirects, records response metadata, and evaluates deterministic versioned rules.</p>
+  </section>
+
+  <section aria-labelledby="limitations">
+    <h2 id="limitations">Limitations</h2>
+    <ul><li>Results describe the configuration observed at scan time and are not proof of complete website security.</li><li>WebGuard does not perform exploit attempts, authenticated testing, source-code review, or exhaustive content discovery.</li><li>Scores are a prioritisation aid and should be interpreted with the technical findings and scope.</li></ul>
+  </section>
+</body>
+</html>

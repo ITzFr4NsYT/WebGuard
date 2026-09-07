@@ -7,10 +7,24 @@
 .masthead {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 0.75rem;
   color: #dce8e2;
   font-weight: 700;
   letter-spacing: 0.02em;
+}
+
+.masthead-brand,
+.session-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.session-controls {
+  color: #91a69b;
+  font-size: 0.82rem;
+  font-weight: 500;
 }
 
 .product-mark {
@@ -116,7 +130,8 @@ h1 {
 
 .target-form,
 .target-list,
-.scan-panel {
+.scan-panel,
+.admin-users {
   padding: clamp(1.25rem, 3vw, 2rem);
   border: 1px solid #2d3c35;
   border-radius: 1rem;
@@ -124,6 +139,10 @@ h1 {
 }
 
 .scan-panel {
+  margin-top: 1.25rem;
+}
+
+.admin-users {
   margin-top: 1.25rem;
 }
 
@@ -172,6 +191,130 @@ h1 {
   color: #cedbd5;
   font-size: 0.85rem;
   font-weight: 650;
+}
+
+.admin-user-form {
+  display: grid;
+  grid-template-columns: 2fr 1.5fr 0.8fr auto;
+  align-items: end;
+  gap: 0.75rem;
+}
+
+.admin-user-form label,
+.auth-card label {
+  display: grid;
+  gap: 0.45rem;
+  color: #cedbd5;
+  font-size: 0.85rem;
+  font-weight: 650;
+}
+
+.admin-user-form input,
+.admin-user-form select,
+.auth-card input {
+  width: 100%;
+  padding: 0.75rem 0.8rem;
+  border: 1px solid #405249;
+  border-radius: 0.55rem;
+  color: #f4f8f6;
+  background: #0c1210;
+  font: inherit;
+}
+
+.admin-user-form button,
+.auth-card button {
+  padding: 0.72rem 1rem;
+  border: 1px solid #78e0ad;
+  border-radius: 0.55rem;
+  color: #07100c;
+  background: #78e0ad;
+  font: inherit;
+  font-weight: 750;
+  cursor: pointer;
+}
+
+.admin-user-form button:disabled,
+.auth-card button:disabled {
+  cursor: wait;
+  opacity: 0.6;
+}
+
+.admin-user-list {
+  display: grid;
+  gap: 0.55rem;
+  margin: 1rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.admin-user-list li {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.7rem 0.85rem;
+  border: 1px solid #2d3c35;
+  border-radius: 0.55rem;
+  color: #cedbd5;
+  background: #0c1210;
+  font-size: 0.85rem;
+}
+
+.admin-user-list strong {
+  color: #78e0ad;
+  text-transform: capitalize;
+}
+
+.session-gate,
+.auth-shell {
+  display: grid;
+  min-height: 100vh;
+  place-items: center;
+  padding: 1rem;
+}
+
+.session-gate {
+  color: #a9bbb2;
+}
+
+.auth-card {
+  width: min(28rem, 100%);
+  padding: clamp(1.5rem, 5vw, 2.5rem);
+  border: 1px solid #2d3c35;
+  border-radius: 1rem;
+  background: #111815;
+}
+
+.auth-card .eyebrow {
+  margin: 1.5rem 0 0.5rem;
+}
+
+.auth-card h1 {
+  font-size: clamp(2.5rem, 8vw, 4rem);
+}
+
+.auth-summary {
+  margin: 1rem 0 1.5rem;
+  color: #91a69b;
+  line-height: 1.55;
+}
+
+.auth-card form {
+  display: grid;
+  gap: 1rem;
+}
+
+.auth-notice {
+  margin-bottom: 1rem;
+  padding: 0.75rem 0.85rem;
+  border: 1px solid #6c6143;
+  border-radius: 0.55rem;
+  color: #eac56b;
+  background: #1d1a11;
+  font-size: 0.88rem;
+}
+
+.session-error {
+  margin-top: 1rem;
 }
 
 .scan-controls {
@@ -726,6 +869,45 @@ details summary {
   line-height: 1.6;
 }
 
+.export-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-top: 1.25rem;
+  padding: 1rem;
+  border: 1px solid #405249;
+  border-radius: 0.55rem;
+  background: #17201c;
+}
+
+.export-controls h4,
+.export-controls .eyebrow {
+  margin-bottom: 0;
+}
+
+.export-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+}
+
+.export-actions a {
+  padding: 0.55rem 0.75rem;
+  border: 1px solid #78e0ad;
+  border-radius: 0.5rem;
+  color: #78e0ad;
+  font-size: 0.82rem;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.export-actions a:hover,
+.export-actions a:focus-visible {
+  color: #07100c;
+  background: #78e0ad;
+}
+
 .visually-hidden {
   position: absolute;
   width: 1px;
@@ -938,8 +1120,18 @@ details summary {
   .field-grid,
   .scan-workspace,
   .category-score-grid,
-  .finding-filters {
+  .finding-filters,
+  .admin-user-form {
     grid-template-columns: 1fr;
+  }
+
+  .masthead {
+    align-items: flex-start;
+  }
+
+  .session-controls {
+    align-items: flex-end;
+    flex-direction: column;
   }
 
   .scan-controls {

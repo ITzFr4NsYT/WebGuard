@@ -68,13 +68,30 @@ type ValidatedDestination struct {
 
 type DestinationValidator struct {
 	resolver scannerdns.Resolver
+	demoHost string
 }
 
 func NewDestinationValidator(resolver scannerdns.Resolver) (*DestinationValidator, error) {
+	return NewDestinationValidatorWithDemoHost(resolver, "")
+}
+
+// NewDestinationValidatorWithDemoHost permits private DNS candidates only for
+// one explicit development hostname. Empty keeps the public-only policy.
+func NewDestinationValidatorWithDemoHost(
+	resolver scannerdns.Resolver,
+	demoHost string,
+) (*DestinationValidator, error) {
 	if resolver == nil {
 		return nil, ErrNilResolver
 	}
-	return &DestinationValidator{resolver: resolver}, nil
+	if demoHost != "" {
+		normalised, ok := normaliseDNSHostname(demoHost)
+		if !ok || normalised != demoHost ||
+			normalised == "localhost" || strings.HasSuffix(normalised, ".localhost") {
+			return nil, errors.New("demo hostname is invalid")
+		}
+	}
+	return &DestinationValidator{resolver: resolver, demoHost: demoHost}, nil
 }
 
 func (validator *DestinationValidator) Validate(ctx context.Context, hostname string) (ValidatedDestination, error) {
@@ -116,6 +133,15 @@ func (validator *DestinationValidator) Validate(ctx context.Context, hostname st
 			return ValidatedDestination{}, &DestinationError{Code: DestinationInvalidAddress}
 		}
 		if !classification.Allowed {
+			if normalised == validator.demoHost &&
+				(classification.Reason == IPReasonPrivate || classification.Reason == IPReasonUniqueLocal) {
+				if _, exists := seen[classification.Address]; exists {
+					continue
+				}
+				seen[classification.Address] = struct{}{}
+				candidates = append(candidates, classification.Address)
+				continue
+			}
 			return ValidatedDestination{}, &DestinationError{
 				Code:     DestinationBlocked,
 				Reason:   DestinationReasonBlockedIP,

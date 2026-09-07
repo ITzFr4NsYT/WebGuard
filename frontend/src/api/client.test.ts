@@ -1,13 +1,128 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  APIError,
   compareScans,
+  createUser,
   getScanScore,
+  getSession,
   listScanCertificates,
   listScanCookies,
+  listUsers,
+  login,
+  logout,
 } from './client'
 
 afterEach(() => {
   vi.unstubAllGlobals()
+})
+
+const session = {
+  user: {
+    publicId: 'user-1',
+    email: 'admin@example.com',
+    role: 'admin',
+    organisationName: 'Example Org',
+  },
+  csrfToken: 'csrf-token-123',
+}
+
+describe('authentication API client', () => {
+  it('checks and establishes sessions with same-origin credentials', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(session), { status: 200 }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(session), { status: 200 }),
+      )
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(getSession()).resolves.toEqual(session)
+    await expect(login('admin@example.com', 'password')).resolves.toEqual(
+      session,
+    )
+
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      '/api/v1/auth/session',
+      expect.objectContaining({ credentials: 'same-origin' }),
+    )
+    const loginOptions = fetchMock.mock.calls[1][1] as RequestInit
+    expect(loginOptions).toMatchObject({
+      method: 'POST',
+      credentials: 'same-origin',
+      body: JSON.stringify({
+        email: 'admin@example.com',
+        password: 'password',
+      }),
+    })
+    expect(new Headers(loginOptions.headers).has('X-CSRF-Token')).toBe(false)
+  })
+
+  it('sends the in-memory CSRF token for logout and admin mutations', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(session), { status: 200 }),
+      )
+      .mockResolvedValueOnce(new Response(null, { status: 201 }))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ users: [session.user] }), {
+          status: 200,
+        }),
+      )
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await login('admin@example.com', 'password')
+    await createUser({
+      email: 'member@example.com',
+      password: 'temporary password',
+      role: 'member',
+    })
+    await expect(listUsers()).resolves.toEqual([session.user])
+    await logout()
+
+    const createOptions = fetchMock.mock.calls[1][1] as RequestInit
+    const listOptions = fetchMock.mock.calls[2][1] as RequestInit
+    const logoutOptions = fetchMock.mock.calls[3][1] as RequestInit
+    expect(new Headers(createOptions.headers).get('X-CSRF-Token')).toBe(
+      session.csrfToken,
+    )
+    expect(new Headers(logoutOptions.headers).get('X-CSRF-Token')).toBe(
+      session.csrfToken,
+    )
+    expect(listOptions.credentials).toBe('same-origin')
+  })
+
+  it('surfaces rate-limit guidance and retry timing', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            error: {
+              code: 'LOGIN_RATE_LIMITED',
+              message: 'Too many sign-in attempts; try again later',
+            },
+          }),
+          { status: 429, headers: { 'Retry-After': '42' } },
+        ),
+      ),
+    )
+
+    const error = await login('admin@example.com', 'password').catch(
+      (reason: unknown) => reason,
+    )
+    expect(error).toBeInstanceOf(APIError)
+    expect(error).toMatchObject({
+      code: 'LOGIN_RATE_LIMITED',
+      status: 429,
+      retryAfterSeconds: 42,
+      message: 'Too many sign-in attempts; try again later',
+    })
+  })
 })
 
 describe('scan summary API client', () => {

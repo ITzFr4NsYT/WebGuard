@@ -10,9 +10,10 @@ permissions:
 jobs:
   backend:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     services:
       postgres:
-        image: postgres:18.3-alpine
+        image: postgres:18.3-alpine@sha256:54451ecb8ab38c24c3ec123f2fd501303a3a1856a5c66e98cecf2460d5e1e9d7
         env:
           POSTGRES_DB: webguard_test
           POSTGRES_USER: webguard
@@ -30,8 +31,10 @@ jobs:
       run:
         working-directory: backend
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v6
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Set up Go
+        uses: actions/setup-go@4dc6199c7b1a012772edbd06daecab0f50c9053c # v6.1.0
         with:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
@@ -41,50 +44,221 @@ jobs:
         run: go mod verify
       - name: Vet
         run: go vet ./...
+      - name: Staticcheck
+        run: |
+          go install honnef.co/go/tools/cmd/staticcheck@v0.8.0-rc.1
+          staticcheck ./...
+      - name: Gosec
+        run: |
+          go install github.com/securego/gosec/v2/cmd/gosec@v2.28.0
+          gosec -severity high -confidence high ./...
       - name: Test
         run: go test ./...
       - name: Build
         run: |
           go build -trimpath -o bin/webguard-api ./cmd/api
           go build -trimpath -o bin/webguard-migrate ./cmd/migrate
+      - name: Validate backend artifacts
+        run: |
+          test -s bin/webguard-api
+          test -x bin/webguard-api
+          test -s bin/webguard-migrate
+          test -x bin/webguard-migrate
       - name: Vulnerability scan
-        uses: golang/govulncheck-action@v1
+        uses: golang/govulncheck-action@032d45514ae346b1db93c04b0c90b841c370344f # v1
         with:
           go-package: ./...
           work-dir: backend
 
   frontend:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-      - run: npm ci
-      - run: npm run format:check
-      - run: npm run lint
-      - run: npm run typecheck
-      - run: npm test
-      - run: npm run build
+      - name: Install dependencies
+        run: npm ci
+      - name: Verify formatting
+        run: npm run format:check
+      - name: Lint
+        run: npm run lint
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Test
+        run: npm test
+      - name: Build
+        run: npm run build
+      - name: Validate frontend artifacts
+        shell: bash
+        run: |
+          test -s dist/index.html
+          assets=(dist/assets/*)
+          test -e "${assets[0]}"
+          for asset in "${assets[@]}"; do
+            test -s "$asset"
+          done
       - name: Dependency audit
         run: npm audit --audit-level=high
 
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      COMPOSE_PROJECT_NAME: webguard-e2e-${{ github.run_id }}-${{ github.run_attempt }}
+      POSTGRES_DB: webguard_e2e
+      POSTGRES_USER: webguard
+      POSTGRES_PASSWORD: webguard-e2e-only
+      WEBGUARD_BOOTSTRAP_ORGANISATION: WebGuard E2E
+      WEBGUARD_BOOTSTRAP_EMAIL: admin@webguard.local
+      WEBGUARD_BOOTSTRAP_DISPLAY_NAME: E2E Administrator
+      WEBGUARD_BOOTSTRAP_PASSWORD: webguard-local-admin-only
+      WEBGUARD_SESSION_COOKIE_SECURE: "false"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+      - name: Install Chromium
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+      - name: Start authenticated stack
+        run: docker compose up --build --detach --wait --wait-timeout 180 frontend
+      - name: Verify application health
+        run: |
+          curl --fail --silent --show-error --max-time 5 http://127.0.0.1:8080/health/ready >/dev/null
+          curl --fail --silent --show-error --max-time 5 http://127.0.0.1:5173/ >/dev/null
+      - name: Run Playwright E2E tests
+        working-directory: frontend
+        run: npm run test:e2e
+      - name: Upload Playwright failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: playwright-failure-${{ github.sha }}-${{ github.run_attempt }}
+          path: frontend/test-results
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Tear down E2E stack
+        if: always()
+        run: docker compose down --volumes --remove-orphans
+
   containers:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - run: docker compose config --quiet
-      - run: docker compose build
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Validate Compose configuration
+        run: docker compose config --quiet
+      - name: Build shipped images
+        run: |
+          docker build --tag "webguard-backend:${GITHUB_SHA}" ./backend
+          docker build --tag "webguard-frontend:${GITHUB_SHA}" ./frontend
+          docker build --tag "webguard-demo-target:${GITHUB_SHA}" ./demo-target
+      - name: Validate shipped images
+        run: |
+          docker image inspect "webguard-backend:${GITHUB_SHA}" >/dev/null
+          docker image inspect "webguard-frontend:${GITHUB_SHA}" >/dev/null
+          docker image inspect "webguard-demo-target:${GITHUB_SHA}" >/dev/null
+      - name: Scan backend image
+        uses: aquasecurity/trivy-action@b6643a29fecd7f34b3597bc6acb0a98b03d33ff8 # v0.33.1
+        with:
+          version: v0.65.0
+          scan-type: image
+          image-ref: webguard-backend:${{ github.sha }}
+          format: table
+          vuln-type: os,library
+          severity: HIGH,CRITICAL
+          ignore-unfixed: false
+          exit-code: 1
+      - name: Scan frontend image
+        uses: aquasecurity/trivy-action@b6643a29fecd7f34b3597bc6acb0a98b03d33ff8 # v0.33.1
+        with:
+          version: v0.65.0
+          scan-type: image
+          image-ref: webguard-frontend:${{ github.sha }}
+          format: table
+          vuln-type: os,library
+          severity: HIGH,CRITICAL
+          ignore-unfixed: false
+          exit-code: 1
+      - name: Scan demo target image
+        uses: aquasecurity/trivy-action@b6643a29fecd7f34b3597bc6acb0a98b03d33ff8 # v0.33.1
+        with:
+          version: v0.65.0
+          scan-type: image
+          image-ref: webguard-demo-target:${{ github.sha }}
+          format: table
+          vuln-type: os,library
+          severity: HIGH,CRITICAL
+          ignore-unfixed: false
+          exit-code: 1
+      - name: Create SBOM directory
+        run: mkdir -p sbom
+      - name: Generate backend SPDX SBOM
+        uses: anchore/sbom-action@f8bdd1d8ac5e901a77a92f111440fdb1b593736b # v0.20.6
+        with:
+          image: webguard-backend:${{ github.sha }}
+          format: spdx-json
+          syft-version: v1.49.0
+          output-file: sbom/webguard-backend.spdx.json
+          upload-artifact: false
+      - name: Generate frontend SPDX SBOM
+        uses: anchore/sbom-action@f8bdd1d8ac5e901a77a92f111440fdb1b593736b # v0.20.6
+        with:
+          image: webguard-frontend:${{ github.sha }}
+          format: spdx-json
+          syft-version: v1.49.0
+          output-file: sbom/webguard-frontend.spdx.json
+          upload-artifact: false
+      - name: Generate demo target SPDX SBOM
+        uses: anchore/sbom-action@f8bdd1d8ac5e901a77a92f111440fdb1b593736b # v0.20.6
+        with:
+          image: webguard-demo-target:${{ github.sha }}
+          format: spdx-json
+          syft-version: v1.49.0
+          output-file: sbom/webguard-demo-target.spdx.json
+          upload-artifact: false
+      - name: Validate SPDX SBOMs
+        run: |
+          for sbom in sbom/*.spdx.json; do
+            test -s "$sbom"
+            jq -e '.spdxVersion and (.packages | length > 0)' "$sbom" >/dev/null
+          done
+      - name: Upload SPDX SBOMs
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: image-sboms-${{ github.sha }}
+          path: sbom/*.spdx.json
+          if-no-files-found: error
+          retention-days: 14
 
   secrets:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - name: Check out full history
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
-      - uses: gitleaks/gitleaks-action@v2
+      - name: Scan repository secrets
+        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_ENABLE_COMMENTS: "false"

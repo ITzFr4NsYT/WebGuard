@@ -10,6 +10,23 @@ import type {
   ScanScore,
 } from '../types/scan'
 
+export type ScanExportFormat = 'json' | 'csv' | 'html'
+
+export interface AuthUser {
+  publicId: string
+  email: string
+  role: string
+  organisationName: string
+}
+
+export interface AuthSession {
+  user: AuthUser
+  csrfToken: string
+}
+
+let csrfToken = ''
+const sessionExpiredListeners = new Set<() => void>()
+
 interface ErrorEnvelope {
   error?: {
     code?: string
@@ -22,23 +39,99 @@ export class APIError extends Error {
   readonly code: string
   readonly requestId?: string
   readonly status: number
+  readonly retryAfterSeconds?: number
 
   constructor(
     message: string,
     code = 'REQUEST_FAILED',
     requestId?: string,
     status = 0,
+    retryAfterSeconds?: number,
   ) {
     super(message)
     this.name = 'APIError'
     this.code = code
     this.requestId = requestId
     this.status = status
+    this.retryAfterSeconds = retryAfterSeconds
+  }
+}
+
+export function onSessionExpired(listener: () => void): () => void {
+  sessionExpiredListeners.add(listener)
+  return () => sessionExpiredListeners.delete(listener)
+}
+
+export async function getSession(signal?: AbortSignal): Promise<AuthSession> {
+  const response = await apiFetch(
+    '/api/v1/auth/session',
+    { signal },
+    { notifyUnauthorized: false },
+  )
+  const session = await parseResponse<AuthSession>(response)
+  csrfToken = session.csrfToken
+  return session
+}
+
+export async function login(
+  email: string,
+  password: string,
+): Promise<AuthSession> {
+  const response = await apiFetch(
+    '/api/v1/auth/login',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password }),
+    },
+    { notifyUnauthorized: false },
+  )
+  const session = await parseResponse<AuthSession>(response)
+  csrfToken = session.csrfToken
+  return session
+}
+
+export async function logout(): Promise<void> {
+  const response = await apiFetch(
+    '/api/v1/auth/logout',
+    { method: 'POST' },
+    {
+      csrf: true,
+    },
+  )
+  if (!response.ok) {
+    await throwAPIError(response)
+  }
+  csrfToken = ''
+}
+
+export async function listUsers(signal?: AbortSignal): Promise<AuthUser[]> {
+  const response = await apiFetch('/api/v1/admin/users', { signal })
+  const payload = await parseResponse<{ users: AuthUser[] }>(response)
+  return Array.isArray(payload.users) ? payload.users : []
+}
+
+export async function createUser(input: {
+  email: string
+  password: string
+  role: string
+}): Promise<void> {
+  const response = await apiFetch(
+    '/api/v1/admin/users',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    },
+    { csrf: true },
+  )
+  if (!response.ok) {
+    await throwAPIError(response)
   }
 }
 
 export async function listTargets(signal?: AbortSignal): Promise<Target[]> {
-  const response = await fetch('/api/v1/targets', {
+  const response = await apiFetch('/api/v1/targets', {
     headers: { Accept: 'application/json' },
     signal,
   })
@@ -47,24 +140,29 @@ export async function listTargets(signal?: AbortSignal): Promise<Target[]> {
 }
 
 export async function createTarget(input: CreateTargetInput): Promise<Target> {
-  const response = await fetch('/api/v1/targets', {
-    method: 'POST',
-    headers: {
-      Accept: 'application/json',
-      'Content-Type': 'application/json',
+  const response = await apiFetch(
+    '/api/v1/targets',
+    {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(input),
     },
-    body: JSON.stringify(input),
-  })
+    { csrf: true },
+  )
   return parseResponse<Target>(response)
 }
 
 export async function deleteTarget(publicId: string): Promise<void> {
-  const response = await fetch(
+  const response = await apiFetch(
     `/api/v1/targets/${encodeURIComponent(publicId)}`,
     {
       method: 'DELETE',
       headers: { Accept: 'application/json' },
     },
+    { csrf: true },
   )
   if (!response.ok) {
     await throwAPIError(response)
@@ -72,12 +170,13 @@ export async function deleteTarget(publicId: string): Promise<void> {
 }
 
 export async function startScan(targetId: string): Promise<Scan> {
-  const response = await fetch(
+  const response = await apiFetch(
     `/api/v1/targets/${encodeURIComponent(targetId)}/scans`,
     {
       method: 'POST',
       headers: { Accept: 'application/json' },
     },
+    { csrf: true },
   )
   return parseResponse<Scan>(response)
 }
@@ -86,7 +185,7 @@ export async function listScans(
   targetId: string,
   signal?: AbortSignal,
 ): Promise<Scan[]> {
-  const response = await fetch(
+  const response = await apiFetch(
     `/api/v1/targets/${encodeURIComponent(targetId)}/scans`,
     {
       headers: { Accept: 'application/json' },
@@ -106,7 +205,7 @@ export async function compareScans(
     base: baseScanId,
     current: currentScanId,
   })
-  const response = await fetch(`/api/v1/scans/compare?${parameters}`, {
+  const response = await apiFetch(`/api/v1/scans/compare?${parameters}`, {
     headers: { Accept: 'application/json' },
     signal,
   })
@@ -117,10 +216,13 @@ export async function getScan(
   scanId: string,
   signal?: AbortSignal,
 ): Promise<Scan> {
-  const response = await fetch(`/api/v1/scans/${encodeURIComponent(scanId)}`, {
-    headers: { Accept: 'application/json' },
-    signal,
-  })
+  const response = await apiFetch(
+    `/api/v1/scans/${encodeURIComponent(scanId)}`,
+    {
+      headers: { Accept: 'application/json' },
+      signal,
+    },
+  )
   return parseResponse<Scan>(response)
 }
 
@@ -128,7 +230,7 @@ export async function listScanTransactions(
   scanId: string,
   signal?: AbortSignal,
 ): Promise<HTTPTransaction[]> {
-  const response = await fetch(
+  const response = await apiFetch(
     `/api/v1/scans/${encodeURIComponent(scanId)}/transactions`,
     {
       headers: { Accept: 'application/json' },
@@ -145,7 +247,7 @@ export async function listScanFindings(
   scanId: string,
   signal?: AbortSignal,
 ): Promise<Finding[]> {
-  const response = await fetch(
+  const response = await apiFetch(
     `/api/v1/scans/${encodeURIComponent(scanId)}/findings`,
     {
       headers: { Accept: 'application/json' },
@@ -174,7 +276,7 @@ export async function getScanScore(
   scanId: string,
   signal?: AbortSignal,
 ): Promise<ScanScore | null> {
-  const response = await fetch(
+  const response = await apiFetch(
     `/api/v1/scans/${encodeURIComponent(scanId)}/score`,
     { headers: { Accept: 'application/json' }, signal },
   )
@@ -221,7 +323,7 @@ export async function listScanCookies(
   scanId: string,
   signal?: AbortSignal,
 ): Promise<CookieObservation[]> {
-  const response = await fetch(
+  const response = await apiFetch(
     `/api/v1/scans/${encodeURIComponent(scanId)}/cookies`,
     { headers: { Accept: 'application/json' }, signal },
   )
@@ -269,7 +371,7 @@ export async function listScanCertificates(
   scanId: string,
   signal?: AbortSignal,
 ): Promise<CertificateObservation[]> {
-  const response = await fetch(
+  const response = await apiFetch(
     `/api/v1/scans/${encodeURIComponent(scanId)}/certificates`,
     { headers: { Accept: 'application/json' }, signal },
   )
@@ -301,6 +403,53 @@ export async function listScanCertificates(
     : []
 }
 
+export function scanExportURL(
+  scanId: string,
+  format: ScanExportFormat,
+  printable = false,
+): string {
+  const path = `/api/v1/scans/${encodeURIComponent(scanId)}/export.${format}`
+  return printable && format === 'html' ? `${path}?view=print` : path
+}
+
+interface APIFetchOptions {
+  csrf?: boolean
+  notifyUnauthorized?: boolean
+}
+
+async function apiFetch(
+  input: RequestInfo | URL,
+  init: RequestInit = {},
+  options: APIFetchOptions = {},
+): Promise<Response> {
+  const headers = new Headers(init.headers)
+  headers.set('Accept', 'application/json')
+  if (options.csrf) {
+    if (!csrfToken) {
+      throw new APIError(
+        'Your session is no longer available',
+        'UNAUTHENTICATED',
+        undefined,
+        401,
+      )
+    }
+    headers.set('X-CSRF-Token', csrfToken)
+  }
+
+  const response = await fetch(input, {
+    ...init,
+    credentials: 'same-origin',
+    headers,
+  })
+  if (response.status === 401) {
+    csrfToken = ''
+    if (options.notifyUnauthorized !== false) {
+      sessionExpiredListeners.forEach((listener) => listener())
+    }
+  }
+  return response
+}
+
 async function parseResponse<T>(response: Response): Promise<T> {
   if (!response.ok) {
     await throwAPIError(response)
@@ -319,10 +468,18 @@ async function throwAPIError(response: Response): Promise<never> {
   } catch {
     // The generic message below avoids displaying raw or non-JSON responses.
   }
+  const retryAfter = Number.parseInt(
+    response.headers.get('Retry-After') ?? '',
+    10,
+  )
   throw new APIError(
-    payload.error?.message || 'The request could not be completed',
+    payload.error?.message ||
+      (response.status === 429
+        ? 'Too many requests; try again later'
+        : 'The request could not be completed'),
     payload.error?.code,
     payload.error?.requestId,
     response.status,
+    Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : undefined,
   )
 }

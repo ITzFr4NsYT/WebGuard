@@ -365,9 +365,12 @@ Reports must not:
 
 ### SR-023 — Rate limiting
 
-The application must apply rate limits to scan submission.
+The application must apply rate limits to authentication attempts and scan
+submission. Authentication limits must consider both the direct source IP and
+normalised account identifier without allowing failed attempts to lock out a
+valid credential.
 
-Rate limits should consider:
+Scan limits should consider:
 
 - User
 - Source IP
@@ -375,6 +378,15 @@ Rate limits should consider:
 - Time window
 
 Repeated scanning of the same target must be restricted through a configurable cooldown.
+
+Rate-limit state must be bounded. Forwarded client-address headers must not be
+trusted unless a trusted-proxy boundary is explicitly configured.
+
+**Verification**
+
+- Tests must cover login failure limits, successful-login availability, direct
+  peer address handling, user/source/target scan dimensions, cooldowns, expiry,
+  and bounded state.
 
 ### SR-024 — Resource isolation
 

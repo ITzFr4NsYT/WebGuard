@@ -237,6 +237,35 @@ describe('ScanResults', () => {
     expect(screen.getAllByRole('alert')).toHaveLength(5)
   })
 
+  it('shows a sanitised blocked-destination failure as inert text', () => {
+    const props = resultProps()
+    const view = render(
+      <ScanResults
+        {...props}
+        scan={{
+          ...scan,
+          status: 'failed',
+          initialUrl: 'http://127.0.0.1:18081/health/live',
+          finalUrl: null,
+          finalHttpStatus: null,
+          resolvedIp: null,
+          errorCode: 'DESTINATION_BLOCKED',
+          errorMessage: 'The target destination is not permitted',
+        }}
+        transactions={[]}
+        findings={[]}
+        score={null}
+        cookies={[]}
+        certificates={[]}
+      />,
+    )
+
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'DESTINATION_BLOCKED: The target destination is not permitted',
+    )
+    expect(view.container.querySelector('script')).toBeNull()
+  })
+
   it('provides keyboard-operable filters and finding selection', async () => {
     const user = userEvent.setup()
     render(<ScanResults {...resultProps()} />)

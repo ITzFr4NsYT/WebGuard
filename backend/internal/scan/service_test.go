@@ -856,6 +856,7 @@ func TestServiceRunRejectsInvalidInput(t *testing.T) {
 	service := mustService(t, item, defaultScanStoreStub(), followerFunc(func(context.Context, string, string) (redirects.Chain, error) {
 		return redirects.Chain{}, nil
 	}), time.Second, 1)
+	//lint:ignore SA1012 This regression test verifies that the public service rejects a nil context.
 	if _, err := service.Run(nil, item.PublicID); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("Run(nil) error = %v, want ErrInvalid", err)
 	}

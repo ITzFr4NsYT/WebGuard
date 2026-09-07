@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/webguard-auditor/webguard-auditor/backend/internal/auth"
 )
 
 var ErrNotFound = errors.New("target not found")
@@ -18,11 +19,16 @@ type rowQuerier interface {
 }
 
 type Repository struct {
-	db rowQuerier
+	db              rowQuerier
+	requireIdentity bool
 }
 
 func NewRepository(db rowQuerier) *Repository {
 	return &Repository{db: db}
+}
+
+func NewAuthenticatedRepository(db rowQuerier) *Repository {
+	return &Repository{db: db, requireIdentity: true}
 }
 
 func (repository *Repository) Create(ctx context.Context, params CreateParams) (Target, error) {
@@ -33,6 +39,14 @@ func (repository *Repository) Create(ctx context.Context, params CreateParams) (
 	if params.Owner != nil {
 		owner = *params.Owner
 	}
+	organisationID := uuid.MustParse(auth.LegacyOrganisationID)
+	ownerUserID := uuid.MustParse(auth.LegacyAdminUserID)
+	if user, ok := auth.UserFromContext(ctx); ok {
+		organisationID = user.OrganisationID
+		ownerUserID = user.ID
+	} else if repository.requireIdentity {
+		return Target{}, auth.ErrForbidden
+	}
 
 	const query = `
 		INSERT INTO targets (
@@ -42,9 +56,11 @@ func (repository *Repository) Create(ctx context.Context, params CreateParams) (
 			hostname,
 			environment,
 			owner,
-			authorisation_confirmed
+			authorisation_confirmed,
+			organisation_id,
+			owner_user_id
 		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 		RETURNING
 			id,
 			public_id::text,
@@ -55,6 +71,8 @@ func (repository *Repository) Create(ctx context.Context, params CreateParams) (
 			environment,
 			owner,
 			authorisation_confirmed,
+			organisation_id,
+			owner_user_id,
 			created_at,
 			updated_at`
 
@@ -68,6 +86,8 @@ func (repository *Repository) Create(ctx context.Context, params CreateParams) (
 		params.Environment,
 		owner,
 		params.AuthorisationConfirmed,
+		organisationID,
+		ownerUserID,
 	))
 	if err != nil {
 		return Target{}, fmt.Errorf("create target: %w", err)
@@ -81,7 +101,7 @@ func (repository *Repository) GetByPublicID(ctx context.Context, publicID uuid.U
 		return Target{}, fmt.Errorf("%w: public ID is required", ErrInvalid)
 	}
 
-	const query = `
+	query := `
 		SELECT
 			id,
 			public_id::text,
@@ -92,12 +112,20 @@ func (repository *Repository) GetByPublicID(ctx context.Context, publicID uuid.U
 			environment,
 			owner,
 			authorisation_confirmed,
+			organisation_id,
+			owner_user_id,
 			created_at,
 			updated_at
 		FROM targets
 		WHERE public_id = $1`
-
-	target, err := scanTarget(repository.db.QueryRow(ctx, query, publicID.String()))
+	args := []any{publicID.String()}
+	if user, ok := auth.UserFromContext(ctx); ok {
+		query += ` AND organisation_id = $2 AND ($3 = 'admin' OR owner_user_id = $4)`
+		args = append(args, user.OrganisationID, user.Role, user.ID)
+	} else if repository.requireIdentity {
+		return Target{}, auth.ErrForbidden
+	}
+	target, err := scanTarget(repository.db.QueryRow(ctx, query, args...))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Target{}, ErrNotFound
 	}
@@ -109,7 +137,7 @@ func (repository *Repository) GetByPublicID(ctx context.Context, publicID uuid.U
 }
 
 func (repository *Repository) List(ctx context.Context) ([]Target, error) {
-	const query = `
+	query := `
 		SELECT
 			id,
 			public_id::text,
@@ -120,12 +148,20 @@ func (repository *Repository) List(ctx context.Context) ([]Target, error) {
 			environment,
 			owner,
 			authorisation_confirmed,
+			organisation_id,
+			owner_user_id,
 			created_at,
 			updated_at
-		FROM targets
-		ORDER BY created_at DESC, id DESC`
-
-	rows, err := repository.db.Query(ctx, query)
+		FROM targets`
+	args := []any{}
+	if user, ok := auth.UserFromContext(ctx); ok {
+		query += ` WHERE organisation_id = $1 AND ($2 = 'admin' OR owner_user_id = $3)`
+		args = append(args, user.OrganisationID, user.Role, user.ID)
+	} else if repository.requireIdentity {
+		return nil, auth.ErrForbidden
+	}
+	query += ` ORDER BY created_at DESC, id DESC`
+	rows, err := repository.db.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list targets: %w", err)
 	}
@@ -150,9 +186,17 @@ func (repository *Repository) DeleteByPublicID(ctx context.Context, publicID uui
 		return fmt.Errorf("%w: public ID is required", ErrInvalid)
 	}
 
-	const query = `DELETE FROM targets WHERE public_id = $1 RETURNING public_id`
+	query := `DELETE FROM targets WHERE public_id = $1`
+	args := []any{publicID.String()}
+	if user, ok := auth.UserFromContext(ctx); ok {
+		query += ` AND organisation_id = $2 AND ($3 = 'admin' OR owner_user_id = $4)`
+		args = append(args, user.OrganisationID, user.Role, user.ID)
+	} else if repository.requireIdentity {
+		return auth.ErrForbidden
+	}
+	query += ` RETURNING public_id`
 	var deletedID string
-	if err := repository.db.QueryRow(ctx, query, publicID.String()).Scan(&deletedID); errors.Is(err, pgx.ErrNoRows) {
+	if err := repository.db.QueryRow(ctx, query, args...).Scan(&deletedID); errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
 	} else if err != nil {
 		return fmt.Errorf("delete target: %w", err)
@@ -176,6 +220,8 @@ func scanTarget(row pgx.Row) (Target, error) {
 		&result.Environment,
 		&owner,
 		&result.AuthorisationConfirmed,
+		&result.OrganisationID,
+		&result.OwnerUserID,
 		&result.CreatedAt,
 		&result.UpdatedAt,
 	); err != nil {

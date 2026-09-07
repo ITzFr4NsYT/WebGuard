@@ -10,7 +10,15 @@ immutable finding persistence. Phases 11–14 add bounded CSP, value-free cookie
 controlled CORS, and TLS certificate analysis. Phase 15 adds versioned,
 persisted posture scores and a focused analyst results interface. Phase 16 adds
 timestamped same-target scan history and deterministic persisted-result
-comparison. The
+comparison. Phase 17 adds safe JSON/CSV exports and standalone printable HTML
+reports. Phase 18 adds an isolated HTTPS demonstration target with deterministic
+security profiles. Phase 19 adds local accounts, organisation/user ownership,
+authenticated sessions, tenant-scoped targets and scans, and admin/member
+workflows. Phase 20 adds pinned CI quality, test, security, container, SBOM, and
+artifact gates. Phase 21 adds bounded login/scan abuse controls and the final
+security review. Phase 22 packages the loopback-only controlled demonstration,
+architecture/data-flow diagrams, example reports, release checklist, known
+limitations, and roadmap. The
 production registry contains 47 rules: ten header/transport, 13 CSP, ten
 cookie, seven contextual CORS, and seven TLS rules.
 
@@ -43,8 +51,10 @@ root-deduplicated deductions, filterable finding details, redirect history,
 value-free cookie attributes, bounded TLS observations, and explicit tool
 limitations. Scan history includes timestamps and available scores, and two
 distinct completed scans for the selected target can be compared without
-altering history. Authentication, exports, and reporting remain later work, so
-this local-development prototype is not approved for public deployment.
+altering history. Local authentication and repository-level target, scan,
+comparison, and export access controls are implemented. Rate limiting and
+per-target cooldowns are enabled for the single API process. The controlled
+release remains loopback-only and is not approved for public deployment.
 
 ## Prerequisites
 
@@ -54,9 +64,12 @@ this local-development prototype is not approved for public deployment.
 
 ## Start locally
 
-The Compose defaults are for local development only. To choose your own local
-database password, copy `.env.example` to `.env` and replace the placeholder
-before starting:
+The Compose defaults are for loopback-only local development. Without a `.env`
+file they bootstrap `admin@webguard.local` with password
+`webguard-local-admin-only` and use database password `webguard-local-only`.
+These credentials are predictable and must never be used on a shared or hosted
+system. Copy `.env.example` to `.env`, set all four `WEBGUARD_BOOTSTRAP_*`
+values together, replace the database password, and then start:
 
 ```powershell
 docker compose up --build --detach
@@ -72,9 +85,37 @@ Open:
 - Frontend: http://127.0.0.1:5173
 - API liveness: http://127.0.0.1:8080/health/live
 - API readiness: http://127.0.0.1:8080/health/ready
+- Demo control/health: http://127.0.0.1:18081/health/live
+
+Sign in through the frontend with the configured bootstrap administrator. The
+administrator can create local admin or member accounts for the same
+organisation. Authentication uses Argon2id password hashes, opaque session
+tokens stored only as hashes, rotating hash-only CSRF tokens, and an HttpOnly
+session cookie. The application defaults to `Secure` and `SameSite=Strict`;
+Compose explicitly disables `Secure` only because its loopback frontend uses
+plain HTTP.
 
 Liveness reports whether the API process is running. Readiness returns HTTP 200
 only when PostgreSQL is reachable; database errors are not returned to clients.
+The local backend can scan demo profiles such as
+`https://demo-target:8443/profile/mixed-issues`. See
+[`demo-target/README.md`](demo-target/README.md) for the profile catalogue,
+before/after fixture, and isolation boundaries.
+
+## Controlled demonstration
+
+The complete demonstration is self-contained and does not scan third-party
+websites:
+
+- [`Development Documents/DEMONSTRATION.md`](Development%20Documents/DEMONSTRATION.md)
+- [`Development Documents/ARCHITECTURE.md`](Development%20Documents/ARCHITECTURE.md)
+- [`Development Documents/SECURITY_DATA_FLOW.md`](Development%20Documents/SECURITY_DATA_FLOW.md)
+- [`Development Documents/RELEASE_SECURITY_CHECKLIST.md`](Development%20Documents/RELEASE_SECURITY_CHECKLIST.md)
+- [`Development Documents/KNOWN_LIMITATIONS.md`](Development%20Documents/KNOWN_LIMITATIONS.md)
+- [`examples/reports/`](examples/reports/)
+
+For a clean reset, run `docker compose down --volumes --remove-orphans`, then
+repeat the start steps. This permanently removes local demonstration data.
 
 ## Target registration API
 
@@ -214,6 +255,15 @@ score movement, all four finding classifications, and persisted header, cookie,
 redirect, and certificate differences. Historical target-controlled strings
 are rendered as inert React text.
 
+## Export and reporting
+
+Completed scans can be downloaded as structured JSON, formula-neutralised CSV,
+or a standalone printable HTML report. The shared report model contains
+bounded persisted evidence, score/category data, value-free cookie attributes,
+TLS metadata, and scanner/rule versions. It excludes internal scan errors,
+defensively redacts sensitive headers, and encodes all target-controlled HTML.
+Append `?view=print` to the HTML endpoint for inline browser printing.
+
 | Method | Path | Purpose |
 | --- | --- | --- |
 | `POST` | `/api/v1/targets` | Validate and register an authorised target |
@@ -228,20 +278,14 @@ are rendered as inert React text.
 | `GET` | `/api/v1/scans/{scanId}/score` | Retrieve the immutable score snapshot or explicit historical unavailability |
 | `GET` | `/api/v1/scans/{scanId}/cookies` | Retrieve bounded value-free cookie observations |
 | `GET` | `/api/v1/scans/{scanId}/certificates` | Retrieve bounded TLS certificate observations |
+| `GET` | `/api/v1/scans/{scanId}/export.json` | Download the structured scan report |
+| `GET` | `/api/v1/scans/{scanId}/export.csv` | Download formula-neutralised findings |
+| `GET` | `/api/v1/scans/{scanId}/export.html` | Download or print the encoded standalone report |
 | `GET` | `/api/v1/scans/compare?base={scanId}&current={scanId}` | Compare two distinct completed scans for the same target |
 
-Example registration:
-
-```powershell
-$body = @{
-  displayName = "Example"
-  url = "https://example.com"
-  environment = "production"
-  authorisationConfirmed = $true
-} | ConvertTo-Json
-
-Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8080/api/v1/targets" -ContentType "application/json" -Body $body
-```
+Use the authenticated frontend for registration. Direct API mutations require
+both the session cookie and rotating `X-CSRF-Token`; unauthenticated examples
+are intentionally omitted.
 
 Errors use a stable envelope containing `error.code`, `error.message`, and
 `error.requestId`. Internal database and stack details are not returned.
@@ -311,6 +355,21 @@ npm audit --audit-level=high
 | `WEBGUARD_DATABASE_URL` | PostgreSQL connection URL | Local development URL |
 | `WEBGUARD_DATABASE_PING_TIMEOUT` | Readiness database timeout | `2s` |
 | `WEBGUARD_SHUTDOWN_TIMEOUT` | Graceful API shutdown timeout | `10s` |
+| `WEBGUARD_BOOTSTRAP_ORGANISATION` | First local organisation; configure with all bootstrap values | Disabled unless all four values are set |
+| `WEBGUARD_BOOTSTRAP_EMAIL` | Bootstrap administrator email | Disabled unless all four values are set |
+| `WEBGUARD_BOOTSTRAP_DISPLAY_NAME` | Bootstrap administrator display name | Disabled unless all four values are set |
+| `WEBGUARD_BOOTSTRAP_PASSWORD` | Bootstrap administrator password (12–1024 bytes) | Disabled unless all four values are set |
+| `WEBGUARD_SESSION_DURATION` | Opaque session lifetime | `12h` |
+| `WEBGUARD_SESSION_COOKIE_NAME` | HttpOnly session cookie name | `webguard_session` |
+| `WEBGUARD_SESSION_COOKIE_SECURE` | Require HTTPS for the session cookie | `true`; Compose local HTTP override: `false` |
+| `WEBGUARD_SESSION_COOKIE_SAME_SITE` | Session cookie SameSite mode | `strict` |
+| `WEBGUARD_SESSION_COOKIE_DOMAIN` | Optional cookie domain; empty is host-only | Empty |
+| `WEBGUARD_LOGIN_RATE_LIMIT_ATTEMPTS` | Login attempts per direct IP and failed account window | `10` |
+| `WEBGUARD_LOGIN_RATE_LIMIT_WINDOW` | Login rate-limit window | `5m` |
+| `WEBGUARD_SCAN_RATE_LIMIT_ATTEMPTS` | Scan submissions per user, direct IP, and user-scoped target window | `10` |
+| `WEBGUARD_SCAN_RATE_LIMIT_WINDOW` | Scan submission window | `1h` |
+| `WEBGUARD_SCAN_TARGET_COOLDOWN` | Minimum repeat interval for a user's target | `1s` |
+| `WEBGUARD_RATE_LIMIT_MAX_ENTRIES` | Maximum process-local limiter keys | `10000` |
 | `WEBGUARD_SCANNER_CONNECT_TIMEOUT` | Complete validated-candidate connection timeout | `5s` |
 | `WEBGUARD_SCANNER_TLS_HANDSHAKE_TIMEOUT` | TLS handshake timeout | `5s` |
 | `WEBGUARD_SCANNER_RESPONSE_HEADER_TIMEOUT` | Response-header timeout | `10s` |
@@ -326,6 +385,8 @@ npm audit --audit-level=high
 
 Do not commit `.env` files or real credentials. The Compose fallback password is
 explicitly local-only and must not be used for shared or hosted deployments.
+Override both the bootstrap and database fallback credentials before any use
+beyond an isolated loopback workstation.
 
 ## Project governance
 
@@ -338,20 +399,30 @@ explicitly local-only and must not be used for shared or hosted deployments.
 - [`SECURITY_REVIEW.md`](Development%20Documents/SECURITY_REVIEW.md)
 - [`HANDOFF.md`](Development%20Documents/HANDOFF.md)
 
-## Phase 16 completion and verification
+## Phases 19–22 completion and verification
 
-Phase 16 — Scan History and Comparison and Milestone 7 are complete at the
-local implementation boundary from Phase 15 commit `22b04aa`. Local evidence
-passed: clean Go formatting, module verification, vet, uncached full Go tests,
-API/migrate builds, migrations through 6, PostgreSQL target/scan integration,
-the real PostgreSQL comparison integration (including no mutation and
-cross-target rejection), frontend format/lint/typecheck/Vitest 20/20/build/audit,
-`govulncheck` with no vulnerabilities, Compose configuration and all three
-image builds, Docker Gitleaks 8.28.0 `--no-git --redact`, clean IDE diagnostics,
-and a dedicated AI security review with no medium, high, or critical defects.
+Phases 19 and 20 are complete at the local implementation boundary. Migration 7
+adds organisations, users, opaque hashed sessions, hash-only CSRF state, audit
+events, and legacy target/scan adoption. Ownership is derived from the
+authenticated server session, not accepted from request bodies. Admin/member
+RBAC and repository-level organisation/user scoping protect target, scan,
+comparison, and export access; the frontend adds login and administration UI.
 
-Hosted CI and human security review remain incomplete. Controls remain
-Implemented rather than Verified, TM-007 remains Partially Mitigated, and the
-application remains loopback-only. Phase 17 — Export and Reporting is next in
-the plan but is not assigned. No Phase 16 commit is claimed by this
-documentation update.
+Phase 20 CI runs formatting, lint, typecheck, unit and PostgreSQL integration
+tests, Playwright E2E, Staticcheck v0.8.0-rc.1, Gosec v2.28.0, govulncheck, npm
+audit, Gitleaks v3.0.0, Trivy v0.65.0, SPDX JSON SBOM generation with Syft
+v1.49.0, artifact validation, and digest-pinned image builds. Actions are
+commit-pinned. The frontend container remains a loopback Vite development
+image, not a production deployment artifact.
+
+Local tests and checks are detailed in `HANDOFF.md`. Hosted CI and human review
+remain pending, so SR-020 and SR-025 are Implemented rather than Verified.
+Local Trivy, SBOM, and Gitleaks v3 execution is not claimed. No commit is
+claimed.
+
+Phase 21 review SR-026-14 found no critical/high issue and corrected two medium
+limiter defects before completion: account-targeted login denial and cross-user
+scan quota poisoning. SR-023 is Implemented and TM-013 is Mitigated at the
+single-process boundary. Phase 22 completes the controlled demo and release
+documentation. Human review and hosted CI remain required before any affected
+control is marked Verified.

@@ -56,6 +56,47 @@ func TestDestinationValidatorRejectsPrivateOnlyResponse(t *testing.T) {
 	assertDestinationError(t, err, DestinationBlocked, DestinationReasonBlockedIP, IPReasonPrivate)
 }
 
+func TestDestinationValidatorDemoHostExceptionIsExactAndPrivateOnly(t *testing.T) {
+	private := netip.MustParseAddr("172.20.0.8")
+	validator, err := NewDestinationValidatorWithDemoHost(
+		&testResolver{addresses: []netip.Addr{private}},
+		"demo-target",
+	)
+	if err != nil {
+		t.Fatalf("NewDestinationValidatorWithDemoHost: %v", err)
+	}
+	destination, err := validator.Validate(context.Background(), "demo-target")
+	if err != nil {
+		t.Fatalf("Validate demo host: %v", err)
+	}
+	if destination.Hostname != "demo-target" || len(destination.Candidates) != 1 ||
+		destination.Candidates[0] != private {
+		t.Fatalf("demo destination = %#v", destination)
+	}
+
+	other, err := NewDestinationValidatorWithDemoHost(
+		&testResolver{addresses: []netip.Addr{private}},
+		"demo-target",
+	)
+	if err != nil {
+		t.Fatalf("NewDestinationValidatorWithDemoHost: %v", err)
+	}
+	_, err = other.Validate(context.Background(), "other-target")
+	assertDestinationError(t, err, DestinationBlocked, DestinationReasonBlockedIP, IPReasonPrivate)
+}
+
+func TestDestinationValidatorDemoHostStillRejectsMetadata(t *testing.T) {
+	validator, err := NewDestinationValidatorWithDemoHost(
+		&testResolver{addresses: []netip.Addr{netip.MustParseAddr("169.254.169.254")}},
+		"demo-target",
+	)
+	if err != nil {
+		t.Fatalf("NewDestinationValidatorWithDemoHost: %v", err)
+	}
+	_, err = validator.Validate(context.Background(), "demo-target")
+	assertDestinationError(t, err, DestinationBlocked, DestinationReasonBlockedIP, IPReasonMetadata)
+}
+
 func TestRejectMixedDNSResults(t *testing.T) {
 	tests := []struct {
 		name      string

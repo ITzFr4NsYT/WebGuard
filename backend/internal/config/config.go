@@ -4,48 +4,83 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/mail"
 	"net/url"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	scannerdns "github.com/webguard-auditor/webguard-auditor/backend/internal/scanner/dns"
 	scannerhttp "github.com/webguard-auditor/webguard-auditor/backend/internal/scanner/httpclient"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/scanner/redirects"
+	"github.com/webguard-auditor/webguard-auditor/backend/internal/target"
 )
 
 const (
-	defaultHTTPAddress        = ":8080"
-	defaultDatabaseURL        = "postgres://webguard:webguard-local-only@localhost:5432/webguard?sslmode=disable"
-	defaultDatabasePing       = 2 * time.Second
-	defaultShutdownTimeout    = 10 * time.Second
-	defaultScannerConnect     = 5 * time.Second
-	defaultScannerTLS         = 5 * time.Second
-	defaultScannerHeaders     = 10 * time.Second
-	defaultScannerRequest     = 30 * time.Second
-	defaultScannerHeaderBytes = 64 << 10
-	defaultScannerBodyBytes   = 1 << 20
-	defaultScannerDNS         = 5 * time.Second
-	defaultScannerScan        = 2 * time.Minute
-	defaultScannerRedirects   = redirects.MaximumRedirects
-	defaultScannerConcurrent  = 4
-	maxDatabasePingTimeout    = 30 * time.Second
-	maxGracefulShutdownPeriod = time.Minute
-	maxScannerScanTimeout     = 10 * time.Minute
-	maxScannerConcurrent      = 32
+	defaultHTTPAddress           = ":8080"
+	defaultDatabaseURL           = "postgres://webguard:webguard-local-only@localhost:5432/webguard?sslmode=disable"
+	defaultDatabasePing          = 2 * time.Second
+	defaultShutdownTimeout       = 10 * time.Second
+	defaultScannerConnect        = 5 * time.Second
+	defaultScannerTLS            = 5 * time.Second
+	defaultScannerHeaders        = 10 * time.Second
+	defaultScannerRequest        = 30 * time.Second
+	defaultScannerHeaderBytes    = 64 << 10
+	defaultScannerBodyBytes      = 1 << 20
+	defaultScannerDNS            = 5 * time.Second
+	defaultScannerScan           = 2 * time.Minute
+	defaultScannerRedirects      = redirects.MaximumRedirects
+	defaultScannerConcurrent     = 4
+	defaultSessionDuration       = 12 * time.Hour
+	defaultSessionCookieName     = "webguard_session"
+	defaultSessionCookieSecure   = true
+	defaultSessionCookieSameSite = "strict"
+	defaultLoginRateAttempts     = 10
+	defaultLoginRateWindow       = 5 * time.Minute
+	defaultScanRateAttempts      = 10
+	defaultScanRateWindow        = time.Hour
+	defaultScanTargetCooldown    = time.Second
+	defaultRateLimitMaxEntries   = 10_000
+	maxDatabasePingTimeout       = 30 * time.Second
+	maxGracefulShutdownPeriod    = time.Minute
+	maxScannerScanTimeout        = 10 * time.Minute
+	maxScannerConcurrent         = 32
+	maxSessionDuration           = 30 * 24 * time.Hour
+	maxRateLimitWindow           = 24 * time.Hour
+	maxRateLimitAttempts         = 10_000
+	maxRateLimitEntries          = 1_000_000
 )
 
 // Config contains validated process and scanner settings.
 type Config struct {
-	HTTPAddress         string
-	DatabaseURL         string
-	DatabasePingTimeout time.Duration
-	ShutdownTimeout     time.Duration
-	ScannerHTTP         scannerhttp.Options
-	ScannerDNS          time.Duration
-	ScannerScanTimeout  time.Duration
-	ScannerRedirects    redirects.Options
-	ScannerConcurrent   int
+	HTTPAddress           string
+	DatabaseURL           string
+	DatabasePingTimeout   time.Duration
+	ShutdownTimeout       time.Duration
+	ScannerHTTP           scannerhttp.Options
+	ScannerDNS            time.Duration
+	ScannerScanTimeout    time.Duration
+	ScannerRedirects      redirects.Options
+	ScannerConcurrent     int
+	ScannerDemoHost       string
+	ScannerDemoCAFile     string
+	BootstrapEnabled      bool
+	BootstrapOrganisation string
+	BootstrapEmail        string
+	BootstrapDisplayName  string
+	BootstrapPassword     string
+	SessionDuration       time.Duration
+	SessionCookieName     string
+	SessionCookieSecure   bool
+	SessionCookieSameSite string
+	SessionCookieDomain   string
+	LoginRateAttempts     int
+	LoginRateWindow       time.Duration
+	ScanRateAttempts      int
+	ScanRateWindow        time.Duration
+	ScanTargetCooldown    time.Duration
+	RateLimitMaxEntries   int
 }
 
 // Load reads and validates configuration from the environment.
@@ -55,14 +90,24 @@ func Load() (Config, error) {
 
 func load(getenv func(string) string) (Config, error) {
 	cfg := Config{
-		HTTPAddress:         valueOrDefault(getenv("WEBGUARD_HTTP_ADDRESS"), defaultHTTPAddress),
-		DatabaseURL:         valueOrDefault(getenv("WEBGUARD_DATABASE_URL"), defaultDatabaseURL),
-		DatabasePingTimeout: defaultDatabasePing,
-		ShutdownTimeout:     defaultShutdownTimeout,
-		ScannerDNS:          defaultScannerDNS,
-		ScannerScanTimeout:  defaultScannerScan,
-		ScannerRedirects:    redirects.Options{MaxRedirects: defaultScannerRedirects},
-		ScannerConcurrent:   defaultScannerConcurrent,
+		HTTPAddress:           valueOrDefault(getenv("WEBGUARD_HTTP_ADDRESS"), defaultHTTPAddress),
+		DatabaseURL:           valueOrDefault(getenv("WEBGUARD_DATABASE_URL"), defaultDatabaseURL),
+		DatabasePingTimeout:   defaultDatabasePing,
+		ShutdownTimeout:       defaultShutdownTimeout,
+		ScannerDNS:            defaultScannerDNS,
+		ScannerScanTimeout:    defaultScannerScan,
+		ScannerRedirects:      redirects.Options{MaxRedirects: defaultScannerRedirects},
+		ScannerConcurrent:     defaultScannerConcurrent,
+		SessionDuration:       defaultSessionDuration,
+		SessionCookieName:     defaultSessionCookieName,
+		SessionCookieSecure:   defaultSessionCookieSecure,
+		SessionCookieSameSite: defaultSessionCookieSameSite,
+		LoginRateAttempts:     defaultLoginRateAttempts,
+		LoginRateWindow:       defaultLoginRateWindow,
+		ScanRateAttempts:      defaultScanRateAttempts,
+		ScanRateWindow:        defaultScanRateWindow,
+		ScanTargetCooldown:    defaultScanTargetCooldown,
+		RateLimitMaxEntries:   defaultRateLimitMaxEntries,
 		ScannerHTTP: scannerhttp.Options{
 			ConnectTimeout:         defaultScannerConnect,
 			TLSHandshakeTimeout:    defaultScannerTLS,
@@ -144,6 +189,133 @@ func load(getenv func(string) string) (Config, error) {
 		cfg.ScannerConcurrent, err = parsePositiveLimit(raw, maxScannerConcurrent)
 		if err != nil {
 			return Config{}, fmt.Errorf("WEBGUARD_SCANNER_MAX_CONCURRENT_SCANS: %w", err)
+		}
+	}
+	if raw := getenv("WEBGUARD_LOGIN_RATE_LIMIT_ATTEMPTS"); raw != "" {
+		cfg.LoginRateAttempts, err = parsePositiveLimit(raw, maxRateLimitAttempts)
+		if err != nil {
+			return Config{}, fmt.Errorf("WEBGUARD_LOGIN_RATE_LIMIT_ATTEMPTS: %w", err)
+		}
+	}
+	if raw := getenv("WEBGUARD_LOGIN_RATE_LIMIT_WINDOW"); raw != "" {
+		cfg.LoginRateWindow, err = parseDuration(raw, maxRateLimitWindow)
+		if err != nil {
+			return Config{}, fmt.Errorf("WEBGUARD_LOGIN_RATE_LIMIT_WINDOW: %w", err)
+		}
+	}
+	if raw := getenv("WEBGUARD_SCAN_RATE_LIMIT_ATTEMPTS"); raw != "" {
+		cfg.ScanRateAttempts, err = parsePositiveLimit(raw, maxRateLimitAttempts)
+		if err != nil {
+			return Config{}, fmt.Errorf("WEBGUARD_SCAN_RATE_LIMIT_ATTEMPTS: %w", err)
+		}
+	}
+	if raw := getenv("WEBGUARD_SCAN_RATE_LIMIT_WINDOW"); raw != "" {
+		cfg.ScanRateWindow, err = parseDuration(raw, maxRateLimitWindow)
+		if err != nil {
+			return Config{}, fmt.Errorf("WEBGUARD_SCAN_RATE_LIMIT_WINDOW: %w", err)
+		}
+	}
+	if raw := getenv("WEBGUARD_SCAN_TARGET_COOLDOWN"); raw != "" {
+		cfg.ScanTargetCooldown, err = parseDuration(raw, maxRateLimitWindow)
+		if err != nil {
+			return Config{}, fmt.Errorf("WEBGUARD_SCAN_TARGET_COOLDOWN: %w", err)
+		}
+	}
+	if raw := getenv("WEBGUARD_RATE_LIMIT_MAX_ENTRIES"); raw != "" {
+		cfg.RateLimitMaxEntries, err = parsePositiveLimit(raw, maxRateLimitEntries)
+		if err != nil {
+			return Config{}, fmt.Errorf("WEBGUARD_RATE_LIMIT_MAX_ENTRIES: %w", err)
+		}
+	}
+	if raw := getenv("WEBGUARD_SESSION_DURATION"); raw != "" {
+		cfg.SessionDuration, err = parseDuration(raw, maxSessionDuration)
+		if err != nil || cfg.SessionDuration < 5*time.Minute {
+			return Config{}, errors.New("WEBGUARD_SESSION_DURATION: must be between 5m and 720h")
+		}
+	}
+	cfg.SessionCookieName = valueOrDefault(
+		strings.TrimSpace(getenv("WEBGUARD_SESSION_COOKIE_NAME")),
+		defaultSessionCookieName,
+	)
+	if !validCookieName(cfg.SessionCookieName) {
+		return Config{}, errors.New("WEBGUARD_SESSION_COOKIE_NAME must be a valid HTTP cookie name")
+	}
+	if raw := strings.TrimSpace(getenv("WEBGUARD_SESSION_COOKIE_SECURE")); raw != "" {
+		cfg.SessionCookieSecure, err = strconv.ParseBool(raw)
+		if err != nil {
+			return Config{}, errors.New("WEBGUARD_SESSION_COOKIE_SECURE must be true or false")
+		}
+	}
+	cfg.SessionCookieSameSite = strings.ToLower(valueOrDefault(
+		strings.TrimSpace(getenv("WEBGUARD_SESSION_COOKIE_SAME_SITE")),
+		defaultSessionCookieSameSite,
+	))
+	if cfg.SessionCookieSameSite != "strict" &&
+		cfg.SessionCookieSameSite != "lax" &&
+		cfg.SessionCookieSameSite != "none" {
+		return Config{}, errors.New("WEBGUARD_SESSION_COOKIE_SAME_SITE must be strict, lax, or none")
+	}
+	if cfg.SessionCookieSameSite == "none" && !cfg.SessionCookieSecure {
+		return Config{}, errors.New("WEBGUARD_SESSION_COOKIE_SECURE must be true when SameSite is none")
+	}
+	cfg.SessionCookieDomain = strings.TrimSpace(getenv("WEBGUARD_SESSION_COOKIE_DOMAIN"))
+	if cfg.SessionCookieDomain != "" && !validCookieDomain(cfg.SessionCookieDomain) {
+		return Config{}, errors.New("WEBGUARD_SESSION_COOKIE_DOMAIN must be a DNS hostname")
+	}
+	if strings.HasPrefix(cfg.SessionCookieName, "__Host-") &&
+		(!cfg.SessionCookieSecure || cfg.SessionCookieDomain != "") {
+		return Config{}, errors.New("__Host- session cookies require secure mode and no cookie domain")
+	}
+
+	cfg.BootstrapOrganisation = strings.TrimSpace(getenv("WEBGUARD_BOOTSTRAP_ORGANISATION"))
+	cfg.BootstrapEmail = strings.ToLower(strings.TrimSpace(getenv("WEBGUARD_BOOTSTRAP_EMAIL")))
+	cfg.BootstrapDisplayName = strings.TrimSpace(getenv("WEBGUARD_BOOTSTRAP_DISPLAY_NAME"))
+	cfg.BootstrapPassword = getenv("WEBGUARD_BOOTSTRAP_PASSWORD")
+	bootstrapValues := []string{
+		cfg.BootstrapOrganisation,
+		cfg.BootstrapEmail,
+		cfg.BootstrapDisplayName,
+		cfg.BootstrapPassword,
+	}
+	configured := 0
+	for _, value := range bootstrapValues {
+		if value != "" {
+			configured++
+		}
+	}
+	if configured != 0 && configured != len(bootstrapValues) {
+		return Config{}, errors.New("all WEBGUARD_BOOTSTRAP_* settings must be configured together")
+	}
+	cfg.BootstrapEnabled = configured == len(bootstrapValues)
+	if cfg.BootstrapEnabled {
+		if len(cfg.BootstrapOrganisation) > 200 {
+			return Config{}, errors.New("WEBGUARD_BOOTSTRAP_ORGANISATION must contain at most 200 characters")
+		}
+		if !validEmail(cfg.BootstrapEmail) {
+			return Config{}, errors.New("WEBGUARD_BOOTSTRAP_EMAIL must be a valid email address")
+		}
+		if len(cfg.BootstrapDisplayName) > 200 {
+			return Config{}, errors.New("WEBGUARD_BOOTSTRAP_DISPLAY_NAME must contain at most 200 characters")
+		}
+		if len(cfg.BootstrapPassword) < 12 || len(cfg.BootstrapPassword) > 1024 {
+			return Config{}, errors.New("WEBGUARD_BOOTSTRAP_PASSWORD must contain 12 to 1024 bytes")
+		}
+	}
+	cfg.ScannerDemoHost = strings.TrimSpace(getenv("WEBGUARD_SCANNER_DEMO_HOST"))
+	cfg.ScannerDemoCAFile = strings.TrimSpace(getenv("WEBGUARD_SCANNER_DEMO_CA_FILE"))
+	if (cfg.ScannerDemoHost == "") != (cfg.ScannerDemoCAFile == "") {
+		return Config{}, errors.New(
+			"WEBGUARD_SCANNER_DEMO_HOST and WEBGUARD_SCANNER_DEMO_CA_FILE must be configured together",
+		)
+	}
+	if cfg.ScannerDemoHost != "" {
+		normalised, err := target.NormaliseURL("https://" + cfg.ScannerDemoHost)
+		if err != nil || normalised.Hostname != cfg.ScannerDemoHost ||
+			cfg.ScannerDemoHost == "localhost" || strings.HasSuffix(cfg.ScannerDemoHost, ".localhost") {
+			return Config{}, errors.New("WEBGUARD_SCANNER_DEMO_HOST must be one normalised non-localhost DNS name")
+		}
+		if strings.ContainsAny(cfg.ScannerDemoCAFile, "\r\n\x00") {
+			return Config{}, errors.New("WEBGUARD_SCANNER_DEMO_CA_FILE contains invalid characters")
 		}
 	}
 
@@ -229,4 +401,33 @@ func valueOrDefault(value, fallback string) string {
 		return fallback
 	}
 	return value
+}
+
+func validEmail(value string) bool {
+	if value == "" || len(value) > 254 || strings.ContainsAny(value, "\r\n") {
+		return false
+	}
+	address, err := mail.ParseAddress(value)
+	return err == nil && address.Address == value && strings.Contains(value, "@")
+}
+
+func validCookieName(value string) bool {
+	if value == "" {
+		return false
+	}
+	const separators = "()<>@,;:\\\"/[]?={} \t"
+	for _, character := range value {
+		if character < 0x21 || character > 0x7e || strings.ContainsRune(separators, character) {
+			return false
+		}
+	}
+	return true
+}
+
+func validCookieDomain(value string) bool {
+	if strings.ContainsAny(value, "/:@ \t\r\n") || strings.HasPrefix(value, ".") {
+		return false
+	}
+	normalised, err := target.NormaliseURL("https://" + value)
+	return err == nil && normalised.Hostname == strings.ToLower(value)
 }

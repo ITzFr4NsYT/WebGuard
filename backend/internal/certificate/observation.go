@@ -1,3 +1,4 @@
+//lint:file-ignore SA1019 DSA is inspected read-only so legacy certificates can be reported; it is never generated or trusted.
 package certificate
 
 import (

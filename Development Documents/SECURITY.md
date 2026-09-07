@@ -18,6 +18,23 @@ bringing the registry to 47 rules. Phase 15 adds a deterministic versioned
 snapshots, score/cookie/certificate APIs, and the focused results interface.
 Phase 16 adds read-only same-target scan history comparison over persisted
 findings, scores, headers, cookie attributes, redirects, and certificates.
+Phase 17 adds completed-scan JSON and CSV exports plus standalone printable
+HTML reports with formula neutralisation, output encoding, sensitive-header
+redaction, value-free cookies, report CSP, and sanitised errors.
+Phase 18 adds an isolated local HTTPS demonstration target. Its private-address
+exception and custom CA require paired, default-off configuration and one exact
+hostname; all normal DNS pinning, TLS hostname verification, redirect
+revalidation, metadata denial, and non-demo private-address blocking remain in
+force.
+Phase 19 adds local Argon2id accounts, opaque hashed sessions, rotating
+hash-only CSRF state, secure cookie defaults, bootstrap administration,
+admin/member RBAC, organisation/user ownership, audit events, and repository-
+level target, scan, comparison, and export scoping. Migration 7 adopts legacy
+records into deterministic legacy ownership, while new ownership is derived
+from the authenticated server session. Phase 20 adds commit- and digest-pinned
+CI gates for formatting, linting, typechecking, tests, static/security analysis,
+dependency and secret scanning, container scanning, SBOMs, and artifact
+validation.
 
 Production evaluates HTTPS enforcement/downgrade, HSTS
 presence/syntax/max-age, X-Content-Type-Options, Referrer-Policy,
@@ -37,9 +54,10 @@ data, value-free cookie attributes, and bounded TLS observations are
 retrievable and rendered as text by the frontend. Timestamped scan history and
 comparison results also render historical target-controlled values as inert
 text.
-Authentication, tenant isolation, rate limiting, and reporting are not
-implemented, so the scanner must remain bound to a trusted local-development
-environment. SR-022 report generation is not implemented.
+Authentication, tenant isolation, and export access controls are implemented at
+the local boundary. Login and scan rate limiting, hosted CI, human review, and
+deployment hardening remain incomplete, so the scanner must remain bound to a
+trusted local-development environment.
 
 ## Reporting a security issue
 
@@ -169,13 +187,68 @@ configuration and all image builds, Docker Gitleaks 8.28.0
 mutation and cross-target rejection. A dedicated AI security review found no
 medium, high, or critical defect.
 
-Phase 16 and Milestone 7 are complete at the local implementation boundary.
-Hosted CI and human security review remain incomplete; controls remain
-Implemented rather than Verified, TM-007 remains Partially Mitigated, and the
-application remains loopback-only. Phase 17 — Export and Reporting is next in
-the plan but is not assigned. No Phase 16 commit is claimed here.
+Phase 16 and Milestone 7 were completed at the local implementation boundary.
+The historical Phase 17 transition is superseded by the completed Phase 17–20
+records below; it must not be read as the current assignment state.
+
+Phase 17 and Phase 18 are complete at the local implementation boundary.
+Focused export and demo security tests, the live weak-to-secure Compose flow,
+full Go/frontend/demo checks, PostgreSQL integrations, `govulncheck`, image
+builds and health checks, Docker Gitleaks, diff checks, and IDE diagnostics
+passed. Manual spreadsheet inspection and Phase 17–18 human review were
+confirmed complete on 2026-07-28; hosted CI remains pending. Authentication and
+export access controls remain deferred, and demo settings must not be enabled
+outside the isolated local environment.
+
+Phase 19 is complete at the local implementation boundary. Auth, configuration,
+target/scan tenant PostgreSQL integrations, and
+`TestPhase19AuthenticatedRouterPostgresOwnership` passed. The real HTTP and
+PostgreSQL test covers same-user, cross-user, and cross-organisation target,
+scan, comparison, and export access plus CSRF. Full Go tests, vet, builds,
+frontend 27/27, live Playwright 1/1, and Compose build/health checks passed.
+
+A read-only AI-assisted adversarial access review found no medium, high, or
+critical issue. Low caveats are predictable loopback Compose bootstrap
+credentials and its explicit insecure-cookie override, global email uniqueness
+as an admin-level existence signal, login/rate limiting deferred to Phase 21,
+and a bootstrap-conflict test gap. No human review is claimed. SR-020 and
+TM-012 are Implemented/Mitigated at the local boundary as applicable, not
+Verified.
+
+Phase 20 CI uses Staticcheck `v0.8.0-rc.1`, Gosec `v2.28.0` blocking
+high-severity/high-confidence issues, govulncheck, npm high-severity audit,
+Gitleaks action `v3.0.0` on Node 24 with comments disabled, Trivy `v0.65.0`
+blocking HIGH/CRITICAL including unfixed vulnerabilities, and Syft `v1.49.0`
+SPDX JSON SBOMs retained for 14 days. It also gates formatting, lint,
+typechecking, unit/integration and Playwright tests, artifact validation, and
+digest-pinned image builds; actions are commit-pinned. Narrow Staticcheck
+accepts cover read-only DSA inspection (`SA1019`) and an intentional
+nil-context regression (`SA1012`).
+
+Workflow/actionlint/YAML validation was reported passed earlier. Current local
+results include passing Staticcheck, Gosec with 0 issues, govulncheck with 0
+called vulnerabilities (one required-module vulnerability is not called), npm
+audit with 0 vulnerabilities, Compose configuration, digest-pinned image
+builds/health, Playwright 1/1, and a clean diff check. Hosted CI and local
+Trivy, SBOM, and Gitleaks v3 execution remain pending. SR-025 is Implemented,
+not Verified. The frontend container remains a loopback Vite development image,
+not a production deployment artifact.
 
 The full requirements, threat model, and review record are linked from
 [`SECURITY_REQUIREMENTS.md`](SECURITY_REQUIREMENTS.md) and
 [`THREAT_MODEL.md`](THREAT_MODEL.md), and
 [`SECURITY_REVIEW.md`](SECURITY_REVIEW.md).
+
+Phase 21 completed the final local hardening review. Bounded process-local
+limits now protect login attempts and scan submission across direct source IP,
+user, and user-scoped target dimensions, with a configurable target cooldown.
+The review found and corrected account-lockout and cross-user quota-poisoning
+paths in the initial limiter design. Focused regressions cover those defects,
+limiter expiry/capacity, invalid configuration, and bootstrap conflicts.
+
+SR-023 is Implemented and TM-013 is Mitigated for the controlled single-process
+deployment. They are not Verified: human review and hosted CI remain pending.
+The limiter is not a distributed control, forwarded client-address headers are
+intentionally ignored, and the loopback Compose profile remains unsuitable for
+shared or hosted use. Review evidence and accepted residual risks are recorded
+in `SECURITY_REVIEW.md` under SR-026-14.

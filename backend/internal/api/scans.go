@@ -35,6 +35,7 @@ type ScanHandler struct {
 	runner     scanRunner
 	comparison *compare.Service
 	logger     *slog.Logger
+	limits     RateLimits
 }
 
 type scanResponse struct {
@@ -162,17 +163,36 @@ type certificateListResponse struct {
 }
 
 func NewScanHandler(store scanStore, runner scanRunner, logger *slog.Logger) *ScanHandler {
+	return NewScanHandlerWithRateLimits(store, runner, RateLimits{}, logger)
+}
+
+func NewScanHandlerWithRateLimits(
+	store scanStore,
+	runner scanRunner,
+	limits RateLimits,
+	logger *slog.Logger,
+) *ScanHandler {
 	if logger == nil {
 		logger = slog.Default()
 	}
 	return &ScanHandler{
-		store: store, runner: runner, comparison: compare.NewService(store), logger: logger,
+		store: store, runner: runner, comparison: compare.NewService(store), logger: logger, limits: limits,
 	}
 }
 
 func (handler *ScanHandler) Create(w http.ResponseWriter, request *http.Request) {
 	targetID, ok := parseUUIDPath(w, request, "targetId", "INVALID_TARGET_ID", "Target identifier is invalid")
 	if !ok {
+		return
+	}
+	if allowed, retryAfter := handler.limits.allowScan(request, userFromRequest(request), targetID); !allowed {
+		writeRateLimit(
+			w,
+			request,
+			retryAfter,
+			"SCAN_RATE_LIMITED",
+			"Scan rate limit reached; try again later",
+		)
 		return
 	}
 	startedAt := time.Now()

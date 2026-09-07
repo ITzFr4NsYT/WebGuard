@@ -132,6 +132,11 @@ Phase 16 comparison is read-only at this boundary. It loads persisted scans,
 findings, transactions, scores, value-free cookies, and certificates through
 repository methods; PostgreSQL integration verifies unchanged before/after
 state.
+Phase 19 attaches organisation and owner identities to targets and scans.
+Repository reads and writes require the authenticated organisation/user scope;
+comparison and export compose those scoped repositories. New ownership is
+derived from the server-side session, and migration 7 assigns legacy ownership
+deterministically.
 
 ### TB-06 — Stored data to user-facing output
 
@@ -139,10 +144,13 @@ Previously stored malicious values may later be displayed in the frontend or inc
 
 Output encoding and export sanitisation are required.
 Phase 15 renders score deductions, findings, redirect/header metadata,
-value-free cookie attributes, and TLS fields through React text nodes. Export
-generation remains unimplemented.
+value-free cookie attributes, and TLS fields through React text nodes.
 Phase 16 likewise renders timestamped history and historical score, finding,
 header, cookie, redirect, and certificate differences as inert React text.
+Phase 17 builds exports from bounded persisted models only. JSON and CSV
+defensively redact sensitive headers; printable HTML uses `html/template`, an
+output CSP, and no executable target content. Cookie observations remain
+value-free and internal scan errors are omitted.
 
 ## 5. Assets
 
@@ -665,7 +673,10 @@ The exported report may execute dangerous spreadsheet actions or make external r
 
 **Status**
 
-Planned
+Implemented. Phase 17 neutralises formula-like cells after leading whitespace
+and uses the standard CSV encoder. Focused automated tests cover target-
+controlled formula prefixes; manual spreadsheet inspection was confirmed
+complete on 2026-07-28.
 
 ### TM-012 — Broken object-level authorisation
 
@@ -699,7 +710,15 @@ Before shared deployment:
 
 **Status**
 
-Deferred until shared deployment
+Mitigated at the local implementation boundary. Phase 19 adds Argon2id local
+accounts, opaque hashed sessions, rotating hash-only CSRF state, admin/member
+RBAC, organisation/user ownership, audit events, and repository-level target,
+scan, comparison, and export scoping. New ownership is derived from the
+authenticated server session. Target/scan tenant PostgreSQL tests and
+`TestPhase19AuthenticatedRouterPostgresOwnership` cover same-user, cross-user,
+and cross-organisation access through real HTTP and PostgreSQL, including CSRF.
+No human review or hosted CI is claimed, so SR-020 remains Implemented rather
+than Verified.
 
 ### TM-013 — Unauthorised scanning or abuse
 
@@ -741,7 +760,15 @@ Possible consequences include:
 
 **Status**
 
-Planned
+Mitigated at the controlled single-process deployment boundary. Phase 21 adds
+bounded process-local login controls keyed by direct source IP and failed
+account identifier, plus authenticated scan limits keyed by user, direct source
+IP, and user-scoped target with a configurable cooldown. Successful credentials
+are not blocked by an account-targeted failure bucket, and one user cannot
+consume another user's target/cooldown quota. Authorisation confirmation,
+authenticated-only APIs, identifiable scanner traffic, audit events, focused
+rate-limit regressions, and review SR-026-14 provide local evidence. Multiple
+API replicas require a shared limiter before hosted scaling.
 
 ### TM-014 — Information leakage through errors
 
@@ -819,8 +846,8 @@ hosted verification remains pending. Lock files, pinned build inputs, local
 module verification, frontend audit, and Gitleaks checks are present. Final
 Phase 12–13 `govulncheck` passed with no vulnerabilities, superseding the
 earlier Windows sandbox block. Docker Gitleaks found no leaks across six
-commits, although the local executable was unavailable. Container vulnerability
-scanning remains unconfigured, so this threat is not Mitigated. Phase 15
+commits, although the local executable was unavailable. At that historical
+boundary container vulnerability scanning had not run. Phase 15
 baseline `govulncheck` and current npm audit reported zero vulnerabilities.
 Docker images were built for baseline `f5019ed` before Phase 15, but no Phase 15
 image build, container scan, or hosted-CI result is claimed.
@@ -828,6 +855,11 @@ Phase 16 `govulncheck` and frontend audit reported no vulnerabilities, and
 Compose configuration plus backend/frontend/migrate image builds passed.
 Docker Gitleaks 8.28.0 `--no-git --redact` found no leaks. Hosted CI and
 container vulnerability scanning remain incomplete.
+Phase 20 defines commit- and digest-pinned CI dependency, static-analysis,
+secret, and container gates. Trivy `v0.65.0` blocks HIGH/CRITICAL findings
+including unfixed vulnerabilities, and Syft `v1.49.0` generates SPDX JSON
+SBOMs retained for 14 days. Local Trivy/SBOM/Gitleaks v3 and hosted CI execution
+remain pending, so this threat remains Partially Mitigated.
 
 ### TM-016 — Insecure AI-generated code
 
@@ -894,6 +926,37 @@ medium, high, or critical defect. Hosted CI and human review remain incomplete.
 Phase 16 and Milestone 7 are complete at the local implementation boundary;
 Phase 17 is not assigned.
 
+Phase 17 adds completed-scan-only JSON, CSV, and printable HTML exports. Focused
+tests cover structured evidence, sensitive-header and cookie-value redaction,
+formula-prefix neutralisation, HTML encoding, report CSP, and sanitised API
+errors. SR-021, SR-022, and TM-011 are Implemented at the local boundary;
+manual spreadsheet inspection and human review were confirmed complete on
+2026-07-28; hosted CI remains pending.
+
+Phase 18 adds an explicit local demonstration trust boundary. The public-only
+destination policy remains the default. A private or unique-local candidate is
+accepted only when paired configuration names one exact normalised demo
+hostname and provides its runtime-generated public CA. The destination
+validator and strict HTTP client independently enforce that hostname. IP
+literals, loopback, metadata, unrelated private hosts, malformed/partial
+configuration, and off-host redirects remain blocked; DNS candidates remain
+pinned and TLS hostname/chain verification remains enabled.
+
+The demo target contains deliberate weaknesses and must remain isolated. It
+runs non-root with dropped capabilities, a read-only root filesystem, and
+loopback host bindings. CA/server private keys remain in process memory and no
+real secrets are included. Profile, certificate, validator/client, Compose, and
+live weak-to-secure scan/compare/export tests passed. Review SR-026-11 found no
+medium, high, or critical defect. Subsequent human review was confirmed
+complete on 2026-07-28; hosted CI remains pending.
+
+Phase 19 adds auth, configuration, tenant repository, real HTTP/PostgreSQL
+ownership, CSRF, frontend, Playwright, and Compose regression evidence.
+AI-assisted review SR-026-12 found no medium, high, or critical issue, but is
+not human review. Phase 20 adds pinned CI gates and review SR-026-13. Local
+Staticcheck, Gosec, govulncheck, npm audit, Compose/image, Playwright, and diff
+checks passed; hosted CI and local Trivy/SBOM/Gitleaks v3 remain pending.
+
 ## 8. Security Assumptions
 
 The current design assumes:
@@ -935,6 +998,14 @@ Even after controls are implemented, some risks will remain:
   extension when new multi-instance rule families are introduced.
 - Cookie comparison availability currently relies on migration 6's invariant
   that score and value-free cookie snapshots are introduced atomically.
+- Local identity and ownership controls do not make the loopback Compose profile
+  production-ready. Its fallback bootstrap credentials are predictable and its
+  plain-HTTP profile explicitly disables the session cookie's `Secure` flag.
+- Global email uniqueness can expose account existence to an administrator.
+- Rate-limit state is process-local and uses bounded oldest-entry eviction.
+  Multiple API replicas multiply effective limits, high-cardinality churn can
+  reset an older bucket, and deployments behind a reverse proxy require an
+  explicit trusted-proxy design to retain per-client IP limits.
 
 Residual risks must be documented in reports and release reviews.
 

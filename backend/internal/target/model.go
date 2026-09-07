@@ -14,6 +14,8 @@ var ErrInvalid = errors.New("invalid target")
 type Target struct {
 	ID                     int64
 	PublicID               uuid.UUID
+	OrganisationID         uuid.UUID
+	OwnerUserID            uuid.UUID
 	DisplayName            string
 	OriginalURL            string
 	NormalisedURL          string

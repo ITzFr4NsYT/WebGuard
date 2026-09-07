@@ -2,7 +2,7 @@ name: webguard-auditor
 
 services:
   postgres:
-    image: postgres:18.3-alpine
+    image: postgres:18.3-alpine@sha256:54451ecb8ab38c24c3ec123f2fd501303a3a1856a5c66e98cecf2460d5e1e9d7
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-webguard}
       POSTGRES_USER: ${POSTGRES_USER:-webguard}
@@ -38,6 +38,32 @@ services:
     init: true
     restart: "no"
 
+  demo-target:
+    build:
+      context: ./demo-target
+    environment:
+      WEBGUARD_DEMO_CA_FILE: /certs/ca.pem
+    ports:
+      - "127.0.0.1:18081:8080"
+      - "127.0.0.1:18443:8443"
+    volumes:
+      - demo-ca:/certs
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:8080/health/live"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    init: true
+    restart: unless-stopped
+
   backend:
     build:
       context: ./backend
@@ -46,6 +72,22 @@ services:
       WEBGUARD_DATABASE_URL: postgres://${POSTGRES_USER:-webguard}:${POSTGRES_PASSWORD:-webguard-local-only}@postgres:5432/${POSTGRES_DB:-webguard}?sslmode=disable
       WEBGUARD_DATABASE_PING_TIMEOUT: ${WEBGUARD_DATABASE_PING_TIMEOUT:-2s}
       WEBGUARD_SHUTDOWN_TIMEOUT: ${WEBGUARD_SHUTDOWN_TIMEOUT:-10s}
+      WEBGUARD_BOOTSTRAP_ORGANISATION: ${WEBGUARD_BOOTSTRAP_ORGANISATION:-WebGuard Local}
+      WEBGUARD_BOOTSTRAP_EMAIL: ${WEBGUARD_BOOTSTRAP_EMAIL:-admin@webguard.local}
+      WEBGUARD_BOOTSTRAP_DISPLAY_NAME: ${WEBGUARD_BOOTSTRAP_DISPLAY_NAME:-Local Administrator}
+      WEBGUARD_BOOTSTRAP_PASSWORD: ${WEBGUARD_BOOTSTRAP_PASSWORD:-webguard-local-admin-only}
+      WEBGUARD_SESSION_DURATION: ${WEBGUARD_SESSION_DURATION:-12h}
+      WEBGUARD_SESSION_COOKIE_NAME: ${WEBGUARD_SESSION_COOKIE_NAME:-webguard_session}
+      # This Compose profile is loopback-only plain HTTP. Shared HTTPS deployments must use true.
+      WEBGUARD_SESSION_COOKIE_SECURE: ${WEBGUARD_SESSION_COOKIE_SECURE:-false}
+      WEBGUARD_SESSION_COOKIE_SAME_SITE: ${WEBGUARD_SESSION_COOKIE_SAME_SITE:-strict}
+      WEBGUARD_SESSION_COOKIE_DOMAIN: ${WEBGUARD_SESSION_COOKIE_DOMAIN:-}
+      WEBGUARD_LOGIN_RATE_LIMIT_ATTEMPTS: ${WEBGUARD_LOGIN_RATE_LIMIT_ATTEMPTS:-10}
+      WEBGUARD_LOGIN_RATE_LIMIT_WINDOW: ${WEBGUARD_LOGIN_RATE_LIMIT_WINDOW:-5m}
+      WEBGUARD_SCAN_RATE_LIMIT_ATTEMPTS: ${WEBGUARD_SCAN_RATE_LIMIT_ATTEMPTS:-10}
+      WEBGUARD_SCAN_RATE_LIMIT_WINDOW: ${WEBGUARD_SCAN_RATE_LIMIT_WINDOW:-1h}
+      WEBGUARD_SCAN_TARGET_COOLDOWN: ${WEBGUARD_SCAN_TARGET_COOLDOWN:-1s}
+      WEBGUARD_RATE_LIMIT_MAX_ENTRIES: ${WEBGUARD_RATE_LIMIT_MAX_ENTRIES:-10000}
       WEBGUARD_SCANNER_CONNECT_TIMEOUT: ${WEBGUARD_SCANNER_CONNECT_TIMEOUT:-5s}
       WEBGUARD_SCANNER_TLS_HANDSHAKE_TIMEOUT: ${WEBGUARD_SCANNER_TLS_HANDSHAKE_TIMEOUT:-5s}
       WEBGUARD_SCANNER_RESPONSE_HEADER_TIMEOUT: ${WEBGUARD_SCANNER_RESPONSE_HEADER_TIMEOUT:-10s}
@@ -56,6 +98,8 @@ services:
       WEBGUARD_SCANNER_SCAN_TIMEOUT: ${WEBGUARD_SCANNER_SCAN_TIMEOUT:-2m}
       WEBGUARD_SCANNER_MAX_REDIRECTS: ${WEBGUARD_SCANNER_MAX_REDIRECTS:-5}
       WEBGUARD_SCANNER_MAX_CONCURRENT_SCANS: ${WEBGUARD_SCANNER_MAX_CONCURRENT_SCANS:-4}
+      WEBGUARD_SCANNER_DEMO_HOST: demo-target
+      WEBGUARD_SCANNER_DEMO_CA_FILE: /demo-ca/ca.pem
     ports:
       - "127.0.0.1:8080:8080"
     depends_on:
@@ -63,6 +107,10 @@ services:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
+      demo-target:
+        condition: service_healthy
+    volumes:
+      - demo-ca:/demo-ca:ro
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:8080/health/ready"]
       interval: 5s
@@ -100,3 +148,4 @@ services:
 
 volumes:
   postgres-data:
+  demo-ca:

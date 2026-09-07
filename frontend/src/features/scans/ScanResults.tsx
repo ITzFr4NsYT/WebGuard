@@ -7,6 +7,7 @@ import type {
   ScanScore,
 } from '../../types/scan'
 import { CookieSummary } from './CookieSummary'
+import { ExportControls } from './ExportControls'
 import { FindingsTable } from './FindingsTable'
 import { RedirectChain } from './RedirectChain'
 import { ScoreSummary } from './ScoreSummary'
@@ -112,6 +113,7 @@ export function ScanResults({
         error={certificatesError}
       />
       <ToolLimitations />
+      <ExportControls scan={scan} />
     </section>
   )
 }

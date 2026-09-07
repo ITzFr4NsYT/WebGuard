@@ -15,8 +15,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/webguard-auditor/webguard-auditor/backend/internal/auth"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/certificate"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/findings"
+	"github.com/webguard-auditor/webguard-auditor/backend/internal/ratelimit"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/scan"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/scoring"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/target"
@@ -92,6 +94,60 @@ func TestScanCreateReturnsPersistedResult(t *testing.T) {
 	}
 	if response.Header().Get("X-Request-ID") == "" || response.Header().Get("Content-Type") != "application/json" {
 		t.Fatalf("headers = %v", response.Header())
+	}
+}
+
+func TestScanCreateAppliesUserIPTargetAndCooldownLimits(t *testing.T) {
+	targetID := uuid.New()
+	user := auth.User{ID: uuid.New()}
+	runCount := 0
+	runner := apiScanRunnerFunc(func(context.Context, uuid.UUID) (scan.Scan, error) {
+		runCount++
+		return completeAPIScan(uuid.New(), targetID), nil
+	})
+	handler := NewScanHandlerWithRateLimits(
+		defaultAPIScanStore(),
+		runner,
+		RateLimits{
+			Limiter:            ratelimit.New(100),
+			ScanAttempts:       10,
+			ScanWindow:         time.Hour,
+			ScanTargetCooldown: time.Hour,
+		},
+		slog.New(slog.NewTextHandler(io.Discard, nil)),
+	)
+
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/targets/"+targetID.String()+"/scans", nil)
+	request.SetPathValue("targetId", targetID.String())
+	request = request.WithContext(auth.WithUser(request.Context(), user))
+	response := httptest.NewRecorder()
+	withRequestID(http.HandlerFunc(handler.Create)).ServeHTTP(response, request)
+	if response.Code != http.StatusCreated {
+		t.Fatalf("first scan status = %d, body = %s", response.Code, response.Body.String())
+	}
+
+	otherUser := auth.User{ID: uuid.New()}
+	request = httptest.NewRequest(http.MethodPost, "/api/v1/targets/"+targetID.String()+"/scans", nil)
+	request.SetPathValue("targetId", targetID.String())
+	request.RemoteAddr = "192.0.2.20:1234"
+	request = request.WithContext(auth.WithUser(request.Context(), otherUser))
+	response = httptest.NewRecorder()
+	withRequestID(http.HandlerFunc(handler.Create)).ServeHTTP(response, request)
+	if response.Code != http.StatusCreated {
+		t.Fatalf("independent user scan status = %d, body = %s", response.Code, response.Body.String())
+	}
+
+	request = httptest.NewRequest(http.MethodPost, "/api/v1/targets/"+targetID.String()+"/scans", nil)
+	request.SetPathValue("targetId", targetID.String())
+	request = request.WithContext(auth.WithUser(request.Context(), user))
+	response = httptest.NewRecorder()
+	withRequestID(http.HandlerFunc(handler.Create)).ServeHTTP(response, request)
+	assertAPIError(t, response, http.StatusTooManyRequests, "SCAN_RATE_LIMITED")
+	if response.Header().Get("Retry-After") == "" {
+		t.Fatal("rate-limited scan response omitted Retry-After")
+	}
+	if runCount != 2 {
+		t.Fatalf("runner called %d times, want 2", runCount)
 	}
 }
 

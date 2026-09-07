@@ -1,0 +1,943 @@
+{
+  "generatedAt": "2026-07-28T03:22:24.778812125Z",
+  "target": {
+    "publicId": "72af653a-9e4e-4b65-bb32-d1fb40956dfe",
+    "displayName": "Phase 22 example report",
+    "url": "https://demo-target:8443/profile/comparison",
+    "hostname": "demo-target",
+    "environment": "local-demo",
+    "authorisationConfirmed": true
+  },
+  "scan": {
+    "publicId": "a083d7c0-6ba1-408d-a007-cb3fc4c9d0d3",
+    "status": "completed",
+    "initialUrl": "https://demo-target:8443/profile/comparison",
+    "finalUrl": "https://demo-target:8443/profile/comparison",
+    "finalHttpStatus": 200,
+    "resolvedIp": "172.18.0.3",
+    "scannerVersion": "0.1",
+    "startedAt": "2026-07-28T03:22:24.688507Z",
+    "completedAt": "2026-07-28T03:22:24.717798Z",
+    "createdAt": "2026-07-28T03:22:24.688507Z"
+  },
+  "transactions": [
+    {
+      "sequence": 0,
+      "requestUrl": "https://demo-target:8443/profile/comparison",
+      "method": "GET",
+      "resolvedIp": "172.18.0.3",
+      "responseStatus": 200,
+      "responseHeaders": {
+        "Access-Control-Allow-Credentials": [
+          "true"
+        ],
+        "Access-Control-Allow-Headers": [
+          "Content-Type, Authorization, X-Demo-Header"
+        ],
+        "Access-Control-Allow-Methods": [
+          "GET, POST, PUT, DELETE, OPTIONS"
+        ],
+        "Access-Control-Allow-Origin": [
+          "*"
+        ],
+        "Content-Length": [
+          "165"
+        ],
+        "Content-Security-Policy": [
+          "default-src * 'unsafe-inline' 'unsafe-eval'; object-src *"
+        ],
+        "Content-Type": [
+          "text/html; charset=utf-8"
+        ],
+        "Date": [
+          "Tue, 28 Jul 2026 03:22:24 GMT"
+        ],
+        "Server": [
+          "WebGuard-Demo/0.1"
+        ],
+        "Set-Cookie": [
+          "[REDACTED]"
+        ],
+        "Strict-Transport-Security": [
+          "max-age=60"
+        ],
+        "X-Powered-By": [
+          "Deliberately-Insecure-Demo"
+        ]
+      },
+      "responseTimestamp": "2026-07-28T03:22:24.70452Z",
+      "durationMs": 12,
+      "tlsUsed": true,
+      "crossHost": false,
+      "httpsDowngrade": false
+    }
+  ],
+  "findings": [
+    {
+      "sequence": 0,
+      "ruleId": "cookie.missing_http_only",
+      "ruleVersion": "1.0.0",
+      "title": "Cookie is missing the HttpOnly attribute",
+      "category": "cookie",
+      "severity": "low",
+      "confidence": "medium",
+      "affectedUrl": "https://demo-target:8443/profile/comparison",
+      "evidence": {
+        "domain_scope": "host-only",
+        "http_only": "false",
+        "name": "demo_session",
+        "path_scope": "/",
+        "same_site": "none",
+        "secure": "false",
+        "source_url": "https://demo-target:8443/profile/comparison"
+      },
+      "explanation": "The observed cookie metadata did not include the HttpOnly attribute.",
+      "impact": "Script access may increase the impact of a separate script-injection flaw, although some application cookies intentionally require JavaScript access.",
+      "remediation": "Add HttpOnly when client-side scripts do not need to read the cookie.",
+      "references": [
+        "https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Set-Cookie"
+      ]
+    },
+    {
+      "sequence": 1,
+      "ruleId": "cookie.missing_secure",
+      "ruleVersion": "1.0.0",
+      "title": "Cookie is missing the Secure attribute",
+      "category": "cookie",
+      "severity": "medium",
+      "confidence": "high",
+      "affectedUrl": "https://demo-target:8443/profile/comparison",
+      "evidence": {
+        "domain_scope": "host-only",
+        "http_only": "false",
+        "name": "demo_session",
+        "path_scope": "/",
+        "same_site": "none",
+        "secure": "false",
+        "source_url": "https://demo-target:8443/profile/comparison"
+      },
+      "explanation": "The observed cookie metadata did not include the Secure attribute.",
+      "impact": "Without Secure, a user agent may send the cookie over an unencrypted HTTP connection.",
+      "remediation": "Add the Secure attribute and serve the cookie only over HTTPS.",
+      "references": [
+        "https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Set-Cookie"
+      ]
+    },
+    {
+      "sequence": 2,
+      "ruleId": "cookie.root_path",
+      "ruleVersion": "1.0.0",
+      "title": "Cookie uses the root Path scope",
+      "category": "cookie",
+      "severity": "info",
+      "confidence": "medium",
+      "affectedUrl": "https://demo-target:8443/profile/comparison",
+      "evidence": {
+        "domain_scope": "host-only",
+        "http_only": "false",
+        "name": "demo_session",
+        "path_scope": "/",
+        "same_site": "none",
+        "secure": "false",
+        "source_url": "https://demo-target:8443/profile/comparison"
+      },
+      "explanation": "The observed cookie was explicitly scoped to the root path.",
+      "impact": "The cookie is available to every path on the host, which may be broader than necessary.",
+      "remediation": "Use the narrowest practical Path when the cookie is needed by only part of the application.",
+      "references": [
+        "https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Set-Cookie"
+      ]
+    },
+    {
+      "sequence": 3,
+      "ruleId": "cookie.same_site_none_without_secure",
+      "ruleVersion": "1.0.0",
+      "title": "SameSite=None cookie is missing Secure",
+      "category": "cookie",
+      "severity": "medium",
+      "confidence": "high",
+      "affectedUrl": "https://demo-target:8443/profile/comparison",
+      "evidence": {
+        "domain_scope": "host-only",
+        "http_only": "false",
+        "name": "demo_session",
+        "path_scope": "/",
+        "same_site": "none",
+        "secure": "false",
+        "source_url": "https://demo-target:8443/profile/comparison"
+      },
+      "explanation": "The observed cookie declared SameSite=None without the required Secure attribute.",
+      "impact": "Modern user agents may reject this cookie; older behavior can also expose it on unencrypted requests.",
+      "remediation": "Add Secure to every SameSite=None cookie and serve it only over HTTPS.",
+      "references": [
+        "https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Set-Cookie"
+      ]
+    },
+    {
+      "sequence": 4,
+      "ruleId": "cors.attacker_origin_reflection",
+      "ruleVersion": "1.0.0",
+      "title": "CORS reflects an arbitrary origin",
+      "category": "cors",
+      "severity": "high",
+      "confidence": "high",
+      "affectedUrl": "https://demo-target:8443/profile/comparison",
+      "evidence": {
+        "probe_method": "GET",
+        "probe_origin": "https://attacker.invalid",
+        "status": "200"
+      },
+      "explanation": "The response reflected the fixed attacker origin as its sole Access-Control-Allow-Origin value. The observation was made using GET with Origin: https://attacker.invalid. The probes were credential-free and unauthenticated, so this route-specific observation does not establish access to authenticated or sensitive data.",
+      "impact": "A browser could make credentialed cross-origin responses readable when the user has applicable credentials, but this unauthenticated probe did not verify sensitive content or credential delivery.",
+      "remediation": "Validate Origin against an explicit allowlist and emit Access-Control-Allow-Origin only for trusted origins.",
+      "references": [
+        "https://developer.mozilla.org/en-US/docs/Web/HTTP/CORS"
+      ]
+    },
+    {
+      "sequence": 5,
+      "ruleId": "cors.broad_allowed_headers",
+      "ruleVersion": "1.0.0",
+      "title": "CORS preflight permits broad headers",
+      "category": "cors",
+      "severity": "medium",
+      "confidence": "high",
+      "affectedUrl": "https://demo-target:8443/profile/comparison",
+      "evidence": {
+        "broad_headers": "AUTHORIZATION",
+        "probe_method": "OPTIONS",
+        "probe_origin": "https://attacker.invalid",
+        "status": "204"
+      },
+      "explanation": "The OPTIONS preflight response advertised wildcard or security-sensitive request headers: AUTHORIZATION. The observation was made using OPTIONS with Origin: https://attacker.invalid. The probes were credential-free and unauthenticated, so this route-specific observation does not establish access to authenticated or sensitive data.",
+      "impact": "The policy may authorize more cross-origin request headers than this route needs; the probe requested only Content-Type and sent no credentials.",
+      "remediation": "Allow only the cross-origin request headers required by this route.",
+      "references": [
+        "https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Access-Control-Allow-Headers"
+      ]
+    },
+    {
+      "sequence": 6,
+      "ruleId": "cors.broad_allowed_methods",
+      "ruleVersion": "1.0.0",
+      "title": "CORS preflight permits broad methods",
+      "category": "cors",
+      "severity": "medium",
+      "confidence": "high",
+      "affectedUrl": "https://demo-target:8443/profile/comparison",
+      "evidence": {
+        "broad_methods": "POST,PUT,DELETE",
+        "probe_method": "OPTIONS",
+        "probe_origin": "https://attacker.invalid",
+        "status": "204"
+      },
+      "explanation": "The OPTIONS preflight response advertised broad or state-changing methods: POST, PUT, DELETE. The observation was made using OPTIONS with Origin: https://attacker.invalid. The probes were credential-free and unauthenticated, so this route-specific observation does not establish access to authenticated or sensitive data.",
+      "impact": "The policy may authorize more cross-origin request methods than this route needs; the probe requested only GET and did not attempt a state-changing operation.",
+      "remediation": "Allow only the cross-origin methods required by this route.",
+      "references": [
+        "https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Access-Control-Allow-Methods"
+      ]
+    },
+    {
+      "sequence": 7,
+      "ruleId": "cors.credentials_enabled",
+      "ruleVersion": "1.0.0",
+      "title": "CORS credentials are enabled",
+      "category": "cors",
+      "severity": "high",
+      "confidence": "high",
+      "affectedUrl": "https://demo-target:8443/profile/comparison",
+      "evidence": {
+        "probe_method": "GET",
+        "probe_origin": "https://attacker.invalid",
+        "status": "200"
+      },
+      "explanation": "The response enabled CORS credentials. The observation was made using GET with Origin: https://attacker.invalid. The probes were credential-free and unauthenticated, so this route-specific observation does not establish access to authenticated or sensitive data.",
+      "impact": "Together with attacker-origin reflection, credentialed cross-origin responses could be readable when a user has applicable credentials.",
+      "remediation": "Enable credentialed CORS only for explicitly trusted origins and routes that require it.",
+      "references": [
+        "https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Access-Control-Allow-Credentials"
+      ]
+    },
+    {
+      "sequence": 8,
+      "ruleId": "cors.missing_vary_origin",
+      "ruleVersion": "1.0.0",
+      "title": "Dynamic CORS response omits Vary: Origin",
+      "category": "cors",
+      "severity": "medium",
+      "confidence": "high",
+      "affectedUrl": "https://demo-target:8443/profile/comparison",
+      "evidence": {
+        "baseline_method": "GET",
+        "baseline_origin": "(none)",
+        "probe_method": "GET",
+        "probe_origin": "https://attacker.invalid",
+        "status": "200",
+        "vary_origin": "false"
+      },
+      "explanation": "The no-Origin final response differed from the GET probe that reflected Origin: https://attacker.invalid, but that probe response did not include Vary: Origin. The observation was made using GET with Origin: https://attacker.invalid. The probes were credential-free and unauthenticated, so this route-specific observation does not establish access to authenticated or sensitive data.",
+      "impact": "Shared caches may reuse an origin-specific response for another origin; impact depends on this route's cacheability and intermediaries.",
+      "remediation": "Add Origin to Vary whenever Access-Control-Allow-Origin changes based on the request Origin.",
+      "references": [
+        "https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Access-Control-Allow-Origin"
+      ]
+    },
+    {
+      "sequence": 9,
+      "ruleId": "cors.wildcard_origin",
+      "ruleVersion": "1.0.0",
+      "title": "CORS permits any origin",
+      "category": "cors",
+      "severity": "low",
+      "confidence": "high",
+      "affectedUrl": "https://demo-target:8443/profile/comparison",
+      "evidence": {
+        "probe_method": "GET",
+        "probe_origin": "(none)",
+        "status": "200"
+      },
+      "explanation": "The response allowed any origin with Access-Control-Allow-Origin: *. It also sent Access-Control-Allow-Credentials: true, but browsers reject the wildcard-and-credentials combination rather than expose a credentialed response. The observation was made using GET with Origin: (none). The probes were credential-free and unauthenticated, so this route-specific observation does not establish access to authenticated or sensitive data.",
+      "impact": "The contradictory policy is misleading and may cause failed CORS requests, but this observation is not evidence of credentialed cross-origin data exposure.",
+      "remediation": "Restrict Access-Control-Allow-Origin to explicitly trusted origins when cross-origin access is not intentionally public.",
+      "references": [
+        "https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Access-Control-Allow-Origin"
+      ]
+    },
+    {
+      "sequence": 10,
+      "ruleId": "csp.missing_base_uri",
+      "ruleVersion": "1.0.0",
+      "title": "Enforced CSP is missing base-uri",
+      "category": "csp",
+      "severity": "low",
+      "confidence": "high",
+      "affectedUrl": "https://demo-target:8443/profile/comparison",
+      "evidence": {
+        "directive": "base-uri",
+        "directive_present": "false",
+        "enforced_policy_count": "1"
+      },
+      "explanation": "No enforced CSP policy explicitly defined base-uri.",
+      "impact": "An explicit restrictive base-uri strengthens CSP as a defence-in-depth control.",
+      "remediation": "Add a restrictive base-uri directive to an enforced Content-Security-Policy.",
+      "references": [
+        "https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CSP"
+      ]
+    },
+    {
+      "sequence": 11,
+      "ruleId": "csp.missing_frame_ancestors",
+      "ruleVersion": "1.0.0",
+      "title": "Enforced CSP is missing frame-ancestors",
+      "category": "csp",
+      "severity": "low",
+      "confidence": "high",
+      "affectedUrl": "https://demo-target:8443/profile/comparison",
+      "evidence": {
+        "directive": "frame-ancestors",
+        "directive_present": "false",
+        "enforced_policy_count": "1"
+      },
+      "explanation": "No enforced CSP policy explicitly defined frame-ancestors.",
+      "impact": "An explicit restrictive frame-ancestors strengthens CSP as a defence-in-depth control.",
+      "remediation": "Add a restrictive frame-ancestors directive to an enforced Content-Security-Policy.",
+      "references": [
+        "https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CSP"
+      ]
+    },
+    {
+      "sequence": 12,
+      "ruleId": "csp.unsafe_eval",
+      "ruleVersion": "1.0.0",
+      "title": "CSP permits unsafe dynamic evaluation",
+      "category": "csp",
+      "severity": "medium",
+      "confidence": "high",
+      "affectedUrl": "https://demo-target:8443/profile/comparison",
+      "evidence": {
+        "directive": "default-src",
+        "directive_index": "0",
+        "header_index": "0",
+        "observed_directive": "default-src * 'unsafe-inline' 'unsafe-eval'",
+        "policy_kind": "enforced",
+        "source": "'unsafe-eval'"
+      },
+      "explanation": "The default-src directive in a enforced policy contains the observed broad source expression.",
+      "impact": "A broad CSP source weakens this defence-in-depth restriction but does not by itself demonstrate an exploitable script injection.",
+      "remediation": "Remove unsafe evaluation keywords and refactor code that requires string-to-code evaluation.",
+      "references": [
+        "https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CSP"
+      ]
+    },
+    {
+      "sequence": 13,
+      "ruleId": "csp.unsafe_inline",
+      "ruleVersion": "1.0.0",
+      "title": "CSP permits unsafe inline execution",
+      "category": "csp",
+      "severity": "medium",
+      "confidence": "high",
+      "affectedUrl": "https://demo-target:8443/profile/comparison",
+      "evidence": {
+        "directive": "default-src",
+        "directive_index": "0",
+        "header_index": "0",
+        "observed_directive": "default-src * 'unsafe-inline' 'unsafe-eval'",
+        "policy_kind": "enforced",
+        "source": "'unsafe-inline'"
+      },
+      "explanation": "The default-src directive in a enforced policy contains the observed broad source expression.",
+      "impact": "A broad CSP source weakens this defence-in-depth restriction but does not by itself demonstrate an exploitable script injection.",
+      "remediation": "Remove 'unsafe-inline' and use nonces or hashes for necessary inline content.",
+      "references": [
+        "https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CSP"
+      ]
+    },
+    {
+      "sequence": 14,
+      "ruleId": "csp.wildcard_source",
+      "ruleVersion": "1.0.0",
+      "title": "CSP contains a wildcard source",
+      "category": "csp",
+      "severity": "medium",
+      "confidence": "high",
+      "affectedUrl": "https://demo-target:8443/profile/comparison",
+      "evidence": {
+        "directive": "default-src",
+        "directive_index": "0",
+        "header_index": "0",
+        "observed_directive": "default-src * 'unsafe-inline' 'unsafe-eval'",
+        "policy_kind": "enforced",
+        "source": "*"
+      },
+      "explanation": "The default-src directive in a enforced policy contains the observed broad source expression.",
+      "impact": "A broad CSP source weakens this defence-in-depth restriction but does not by itself demonstrate an exploitable script injection.",
+      "remediation": "Replace wildcard sources with the smallest explicit set of trusted origins.",
+      "references": [
+        "https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CSP"
+      ]
+    },
+    {
+      "sequence": 15,
+      "ruleId": "csp.wildcard_source",
+      "ruleVersion": "1.0.0",
+      "title": "CSP contains a wildcard source",
+      "category": "csp",
+      "severity": "medium",
+      "confidence": "high",
+      "affectedUrl": "https://demo-target:8443/profile/comparison",
+      "evidence": {
+        "directive": "object-src",
+        "directive_index": "1",
+        "header_index": "0",
+        "observed_directive": "object-src *",
+        "policy_kind": "enforced",
+        "source": "*"
+      },
+      "explanation": "The object-src directive in a enforced policy contains the observed broad source expression.",
+      "impact": "A broad CSP source weakens this defence-in-depth restriction but does not by itself demonstrate an exploitable script injection.",
+      "remediation": "Replace wildcard sources with the smallest explicit set of trusted origins.",
+      "references": [
+        "https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CSP"
+      ]
+    },
+    {
+      "sequence": 16,
+      "ruleId": "headers.content_type_options",
+      "ruleVersion": "1.0.0",
+      "title": "X-Content-Type-Options is missing or invalid",
+      "category": "headers",
+      "severity": "low",
+      "confidence": "high",
+      "affectedUrl": "https://demo-target:8443/profile/comparison",
+      "evidence": {
+        "header_present": "false"
+      },
+      "explanation": "The final response did not contain exactly one valid X-Content-Type-Options: nosniff value.",
+      "impact": "Without an unambiguous nosniff directive, browsers may perform MIME type sniffing.",
+      "remediation": "Send exactly one X-Content-Type-Options header with the value nosniff.",
+      "references": [
+        "https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/X-Content-Type-Options"
+      ]
+    },
+    {
+      "sequence": 17,
+      "ruleId": "headers.hsts_max_age",
+      "ruleVersion": "1.0.0",
+      "title": "Strict-Transport-Security max-age is weak",
+      "category": "headers",
+      "severity": "low",
+      "confidence": "high",
+      "affectedUrl": "https://demo-target:8443/profile/comparison",
+      "evidence": {
+        "max_age_seconds": "60",
+        "observed_values": "[\"max-age=60\"]",
+        "strong_threshold_seconds": "31536000"
+      },
+      "explanation": "The valid HSTS policy uses max-age=60, below the configured strong threshold of 31536000 seconds.",
+      "impact": "A short HSTS lifetime provides a smaller period in which the user agent requires HTTPS.",
+      "remediation": "Set the HSTS max-age to at least 31536000 seconds after validating HTTPS readiness.",
+      "references": [
+        "https://www.rfc-editor.org/rfc/rfc6797"
+      ]
+    },
+    {
+      "sequence": 18,
+      "ruleId": "headers.referrer_policy",
+      "ruleVersion": "1.0.0",
+      "title": "Referrer-Policy is missing, invalid, or weak",
+      "category": "headers",
+      "severity": "low",
+      "confidence": "high",
+      "affectedUrl": "https://demo-target:8443/profile/comparison",
+      "evidence": {
+        "header_present": "false"
+      },
+      "explanation": "The final response Referrer-Policy was missing.",
+      "impact": "A missing, invalid, or weak policy can disclose more referring URL information than intended.",
+      "remediation": "Send a valid restrictive policy such as no-referrer, same-origin, strict-origin, or strict-origin-when-cross-origin.",
+      "references": [
+        "https://www.w3.org/TR/referrer-policy/"
+      ]
+    },
+    {
+      "sequence": 19,
+      "ruleId": "headers.server_disclosure",
+      "ruleVersion": "1.0.0",
+      "title": "Server header discloses implementation details",
+      "category": "headers",
+      "severity": "info",
+      "confidence": "high",
+      "affectedUrl": "https://demo-target:8443/profile/comparison",
+      "evidence": {
+        "observed_values": "[\"WebGuard-Demo/0.1\"]"
+      },
+      "explanation": "The final response disclosed a Server value.",
+      "impact": "Technology and version details can provide additional implementation information to an observer.",
+      "remediation": "Remove or minimize this response header when it is not operationally required.",
+      "references": [
+        "https://owasp.org/www-project-secure-headers/"
+      ]
+    },
+    {
+      "sequence": 20,
+      "ruleId": "headers.x_frame_options",
+      "ruleVersion": "1.0.0",
+      "title": "X-Frame-Options is missing or invalid",
+      "category": "headers",
+      "severity": "low",
+      "confidence": "high",
+      "affectedUrl": "https://demo-target:8443/profile/comparison",
+      "evidence": {
+        "header_present": "false"
+      },
+      "explanation": "The final response did not contain exactly one valid X-Frame-Options DENY or SAMEORIGIN value.",
+      "impact": "Without an unambiguous framing policy, the response may be allowed to render in an embedding context.",
+      "remediation": "Send exactly one X-Frame-Options header with DENY or SAMEORIGIN.",
+      "references": [
+        "https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/X-Frame-Options"
+      ]
+    },
+    {
+      "sequence": 21,
+      "ruleId": "headers.x_powered_by_disclosure",
+      "ruleVersion": "1.0.0",
+      "title": "X-Powered-By header discloses implementation details",
+      "category": "headers",
+      "severity": "info",
+      "confidence": "high",
+      "affectedUrl": "https://demo-target:8443/profile/comparison",
+      "evidence": {
+        "observed_values": "[\"Deliberately-Insecure-Demo\"]"
+      },
+      "explanation": "The final response disclosed a X-Powered-By value.",
+      "impact": "Technology and version details can provide additional implementation information to an observer.",
+      "remediation": "Remove or minimize this response header when it is not operationally required.",
+      "references": [
+        "https://owasp.org/www-project-secure-headers/"
+      ]
+    }
+  ],
+  "cookies": [
+    {
+      "sequence": 0,
+      "hopSequence": 0,
+      "name": "demo_session",
+      "domain": "",
+      "path": "/",
+      "secure": false,
+      "httpOnly": false,
+      "sameSite": "none",
+      "partitioned": false,
+      "hostOnly": true,
+      "prefix": ""
+    }
+  ],
+  "certificates": [
+    {
+      "sequence": 0,
+      "sourceUrl": "https://demo-target:8443/profile/comparison",
+      "subject": "CN=demo-target",
+      "issuer": "CN=WebGuard Local Demo CA",
+      "serialNumber": "482EC026DE405619F8C25AD68C18F27B",
+      "notBefore": "2026-07-28T01:58:02Z",
+      "notAfter": "2027-07-28T02:58:02Z",
+      "dnsNames": [
+        "demo-target"
+      ],
+      "signatureAlgorithm": "SHA256-RSA",
+      "publicKeyAlgorithm": "RSA",
+      "publicKeyBits": 2048,
+      "hostnameVerified": true,
+      "chainVerified": true,
+      "selfSigned": false,
+      "verificationStatus": "verified",
+      "verificationErrorCategory": "",
+      "observedAt": "2026-07-28T03:22:24.704433Z"
+    }
+  ],
+  "score": {
+    "modelVersion": 1,
+    "overallScore": 8,
+    "categoryScores": [
+      {
+        "category": "transport_security",
+        "score": 97
+      },
+      {
+        "category": "browser_protections",
+        "score": 64
+      },
+      {
+        "category": "cookie_security",
+        "score": 89
+      },
+      {
+        "category": "cross_origin_security",
+        "score": 58
+      },
+      {
+        "category": "information_exposure",
+        "score": 100
+      },
+      {
+        "category": "tls_configuration",
+        "score": 100
+      }
+    ],
+    "deductions": [
+      {
+        "rootIssue": "browser.content_type_protection",
+        "category": "browser_protections",
+        "points": 3,
+        "severity": "low",
+        "ruleIds": [
+          "headers.content_type_options"
+        ],
+        "affectedUrls": [
+          "https://demo-target:8443/profile/comparison"
+        ]
+      },
+      {
+        "rootIssue": "browser.framing_protection",
+        "category": "browser_protections",
+        "points": 3,
+        "severity": "low",
+        "ruleIds": [
+          "csp.missing_frame_ancestors",
+          "headers.x_frame_options"
+        ],
+        "affectedUrls": [
+          "https://demo-target:8443/profile/comparison"
+        ]
+      },
+      {
+        "rootIssue": "browser.referrer_policy",
+        "category": "browser_protections",
+        "points": 3,
+        "severity": "low",
+        "ruleIds": [
+          "headers.referrer_policy"
+        ],
+        "affectedUrls": [
+          "https://demo-target:8443/profile/comparison"
+        ]
+      },
+      {
+        "rootIssue": "cookie.missing_http_only",
+        "category": "cookie_security",
+        "points": 3,
+        "severity": "low",
+        "ruleIds": [
+          "cookie.missing_http_only"
+        ],
+        "affectedUrls": [
+          "https://demo-target:8443/profile/comparison"
+        ]
+      },
+      {
+        "rootIssue": "cookie.root_path",
+        "category": "cookie_security",
+        "points": 0,
+        "severity": "info",
+        "ruleIds": [
+          "cookie.root_path"
+        ],
+        "affectedUrls": [
+          "https://demo-target:8443/profile/comparison"
+        ]
+      },
+      {
+        "rootIssue": "cookie.transport_attribute",
+        "category": "cookie_security",
+        "points": 8,
+        "severity": "medium",
+        "ruleIds": [
+          "cookie.missing_secure",
+          "cookie.same_site_none_without_secure"
+        ],
+        "affectedUrls": [
+          "https://demo-target:8443/profile/comparison"
+        ]
+      },
+      {
+        "rootIssue": "cors.broad_allowed_headers",
+        "category": "cross_origin_security",
+        "points": 8,
+        "severity": "medium",
+        "ruleIds": [
+          "cors.broad_allowed_headers"
+        ],
+        "affectedUrls": [
+          "https://demo-target:8443/profile/comparison"
+        ]
+      },
+      {
+        "rootIssue": "cors.broad_allowed_methods",
+        "category": "cross_origin_security",
+        "points": 8,
+        "severity": "medium",
+        "ruleIds": [
+          "cors.broad_allowed_methods"
+        ],
+        "affectedUrls": [
+          "https://demo-target:8443/profile/comparison"
+        ]
+      },
+      {
+        "rootIssue": "cors.missing_vary_origin",
+        "category": "cross_origin_security",
+        "points": 8,
+        "severity": "medium",
+        "ruleIds": [
+          "cors.missing_vary_origin"
+        ],
+        "affectedUrls": [
+          "https://demo-target:8443/profile/comparison"
+        ]
+      },
+      {
+        "rootIssue": "cors.wildcard_origin",
+        "category": "cross_origin_security",
+        "points": 3,
+        "severity": "low",
+        "ruleIds": [
+          "cors.wildcard_origin"
+        ],
+        "affectedUrls": [
+          "https://demo-target:8443/profile/comparison"
+        ]
+      },
+      {
+        "rootIssue": "cross_origin.attacker_origin_access",
+        "category": "cross_origin_security",
+        "points": 15,
+        "severity": "high",
+        "ruleIds": [
+          "cors.attacker_origin_reflection",
+          "cors.credentials_enabled"
+        ],
+        "affectedUrls": [
+          "https://demo-target:8443/profile/comparison"
+        ]
+      },
+      {
+        "rootIssue": "csp.missing_base_uri",
+        "category": "browser_protections",
+        "points": 3,
+        "severity": "low",
+        "ruleIds": [
+          "csp.missing_base_uri"
+        ],
+        "affectedUrls": [
+          "https://demo-target:8443/profile/comparison"
+        ]
+      },
+      {
+        "rootIssue": "csp.unsafe_eval",
+        "category": "browser_protections",
+        "points": 8,
+        "severity": "medium",
+        "ruleIds": [
+          "csp.unsafe_eval"
+        ],
+        "affectedUrls": [
+          "https://demo-target:8443/profile/comparison"
+        ]
+      },
+      {
+        "rootIssue": "csp.unsafe_inline",
+        "category": "browser_protections",
+        "points": 8,
+        "severity": "medium",
+        "ruleIds": [
+          "csp.unsafe_inline"
+        ],
+        "affectedUrls": [
+          "https://demo-target:8443/profile/comparison"
+        ]
+      },
+      {
+        "rootIssue": "csp.wildcard_source",
+        "category": "browser_protections",
+        "points": 8,
+        "severity": "medium",
+        "ruleIds": [
+          "csp.wildcard_source"
+        ],
+        "affectedUrls": [
+          "https://demo-target:8443/profile/comparison"
+        ]
+      },
+      {
+        "rootIssue": "information.powered_by_header",
+        "category": "information_exposure",
+        "points": 0,
+        "severity": "info",
+        "ruleIds": [
+          "headers.x_powered_by_disclosure"
+        ],
+        "affectedUrls": [
+          "https://demo-target:8443/profile/comparison"
+        ]
+      },
+      {
+        "rootIssue": "information.server_header",
+        "category": "information_exposure",
+        "points": 0,
+        "severity": "info",
+        "ruleIds": [
+          "headers.server_disclosure"
+        ],
+        "affectedUrls": [
+          "https://demo-target:8443/profile/comparison"
+        ]
+      },
+      {
+        "rootIssue": "transport.hsts",
+        "category": "transport_security",
+        "points": 3,
+        "severity": "low",
+        "ruleIds": [
+          "headers.hsts_max_age"
+        ],
+        "affectedUrls": [
+          "https://demo-target:8443/profile/comparison"
+        ]
+      }
+    ]
+  },
+  "ruleVersions": [
+    {
+      "ruleId": "cookie.missing_http_only",
+      "version": "1.0.0"
+    },
+    {
+      "ruleId": "cookie.missing_secure",
+      "version": "1.0.0"
+    },
+    {
+      "ruleId": "cookie.root_path",
+      "version": "1.0.0"
+    },
+    {
+      "ruleId": "cookie.same_site_none_without_secure",
+      "version": "1.0.0"
+    },
+    {
+      "ruleId": "cors.attacker_origin_reflection",
+      "version": "1.0.0"
+    },
+    {
+      "ruleId": "cors.broad_allowed_headers",
+      "version": "1.0.0"
+    },
+    {
+      "ruleId": "cors.broad_allowed_methods",
+      "version": "1.0.0"
+    },
+    {
+      "ruleId": "cors.credentials_enabled",
+      "version": "1.0.0"
+    },
+    {
+      "ruleId": "cors.missing_vary_origin",
+      "version": "1.0.0"
+    },
+    {
+      "ruleId": "cors.wildcard_origin",
+      "version": "1.0.0"
+    },
+    {
+      "ruleId": "csp.missing_base_uri",
+      "version": "1.0.0"
+    },
+    {
+      "ruleId": "csp.missing_frame_ancestors",
+      "version": "1.0.0"
+    },
+    {
+      "ruleId": "csp.unsafe_eval",
+      "version": "1.0.0"
+    },
+    {
+      "ruleId": "csp.unsafe_inline",
+      "version": "1.0.0"
+    },
+    {
+      "ruleId": "csp.wildcard_source",
+      "version": "1.0.0"
+    },
+    {
+      "ruleId": "headers.content_type_options",
+      "version": "1.0.0"
+    },
+    {
+      "ruleId": "headers.hsts_max_age",
+      "version": "1.0.0"
+    },
+    {
+      "ruleId": "headers.referrer_policy",
+      "version": "1.0.0"
+    },
+    {
+      "ruleId": "headers.server_disclosure",
+      "version": "1.0.0"
+    },
+    {
+      "ruleId": "headers.x_frame_options",
+      "version": "1.0.0"
+    },
+    {
+      "ruleId": "headers.x_powered_by_disclosure",
+      "version": "1.0.0"
+    }
+  ],
+  "methodology": "WebGuard performs a bounded, non-invasive HTTP configuration review. It follows validated redirects, records response metadata, and evaluates deterministic versioned rules.",
+  "limitations": [
+    "Results describe the configuration observed at scan time and are not proof of complete website security.",
+    "WebGuard does not perform exploit attempts, authenticated testing, source-code review, or exhaustive content discovery.",
+    "Scores are a prioritisation aid and should be interpreted with the technical findings and scope."
+  ]
+}

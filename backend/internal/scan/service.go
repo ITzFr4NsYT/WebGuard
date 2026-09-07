@@ -116,7 +116,7 @@ func (service *Service) Run(ctx context.Context, targetPublicID uuid.UUID) (Scan
 
 	outcome := outcomeFrom(chain, scanErr, contextErr)
 	ruleContext := evaluationContext(storedTarget.NormalisedURL, outcome, chain, corsObservation)
-	evaluationCtx, cancelEvaluation := context.WithTimeout(context.Background(), persistenceTimeout)
+	evaluationCtx, cancelEvaluation := context.WithTimeout(context.WithoutCancel(ctx), persistenceTimeout)
 	ruleFindings, ruleErr := service.rules.Execute(evaluationCtx, ruleContext)
 	cancelEvaluation()
 	if ruleErr != nil {
@@ -132,7 +132,7 @@ func (service *Service) Run(ctx context.Context, targetPublicID uuid.UUID) (Scan
 			outcome.Score = &score
 		}
 	}
-	persistContext, cancelPersist := context.WithTimeout(context.Background(), persistenceTimeout)
+	persistContext, cancelPersist := context.WithTimeout(context.WithoutCancel(ctx), persistenceTimeout)
 	defer cancelPersist()
 	if err := service.scans.Finish(persistContext, created.ID, outcome); err != nil {
 		return Scan{}, fmt.Errorf("persist scan outcome: %w", err)

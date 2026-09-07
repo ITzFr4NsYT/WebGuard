@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/webguard-auditor/webguard-auditor/backend/internal/auth"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/certificate"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/findings"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/scoring"
@@ -19,33 +20,54 @@ import (
 )
 
 type Repository struct {
-	pool *pgxpool.Pool
+	pool            *pgxpool.Pool
+	requireIdentity bool
 }
 
 func NewRepository(pool *pgxpool.Pool) *Repository {
 	return &Repository{pool: pool}
 }
 
+func NewAuthenticatedRepository(pool *pgxpool.Pool) *Repository {
+	return &Repository{pool: pool, requireIdentity: true}
+}
+
 func (repository *Repository) Create(ctx context.Context, item target.Target) (Scan, error) {
 	if item.ID <= 0 || item.PublicID == uuid.Nil || item.NormalisedURL == "" || !item.AuthorisationConfirmed {
 		return Scan{}, ErrInvalid
 	}
+	organisationID, ownerUserID := item.OrganisationID, item.OwnerUserID
+	if user, ok := auth.UserFromContext(ctx); ok {
+		organisationID = user.OrganisationID
+		ownerUserID = user.ID
+	} else if repository.requireIdentity {
+		return Scan{}, auth.ErrForbidden
+	} else if organisationID == uuid.Nil || ownerUserID == uuid.Nil {
+		organisationID = uuid.MustParse(auth.LegacyOrganisationID)
+		ownerUserID = uuid.MustParse(auth.LegacyAdminUserID)
+	}
 	const query = `
-		INSERT INTO scans (target_id, status, initial_url, scanner_version)
-		VALUES ($1, $2, $3, $4)
-		RETURNING id, public_id::text, status, initial_url, scanner_version, started_at, created_at`
+		INSERT INTO scans (
+			target_id, status, initial_url, scanner_version, organisation_id, owner_user_id
+		)
+		VALUES ($1, $2, $3, $4, $5, $6)
+		RETURNING id, public_id::text, status, initial_url, scanner_version,
+			organisation_id, owner_user_id, started_at, created_at`
 	var (
 		result       Scan
 		publicIDText string
 	)
 	err := repository.pool.QueryRow(
 		ctx, query, item.ID, StatusRunning, item.NormalisedURL, ScannerVersion,
+		organisationID, ownerUserID,
 	).Scan(
 		&result.ID,
 		&publicIDText,
 		&result.Status,
 		&result.InitialURL,
 		&result.ScannerVersion,
+		&result.OrganisationID,
+		&result.OwnerUserID,
 		&result.StartedAt,
 		&result.CreatedAt,
 	)
@@ -64,6 +86,9 @@ func (repository *Repository) Create(ctx context.Context, item target.Target) (S
 func (repository *Repository) Finish(ctx context.Context, scanID int64, outcome Outcome) error {
 	if scanID <= 0 || !terminalStatus(outcome.Status) {
 		return ErrInvalid
+	}
+	if err := repository.authorizeScanID(ctx, scanID); err != nil {
+		return err
 	}
 	tx, err := repository.pool.Begin(ctx)
 	if err != nil {
@@ -309,15 +334,22 @@ func (repository *Repository) GetByPublicID(ctx context.Context, publicID uuid.U
 	if publicID == uuid.Nil {
 		return Scan{}, ErrInvalid
 	}
-	const query = `
+	query := `
 		SELECT s.id, s.public_id::text, s.target_id, t.public_id::text, s.status,
 			s.initial_url, s.final_url, s.final_http_status, host(s.resolved_ip),
 			s.error_code, s.error_message, s.scanner_version,
-			s.started_at, s.completed_at, s.created_at
+			s.organisation_id, s.owner_user_id, s.started_at, s.completed_at, s.created_at
 		FROM scans s
 		JOIN targets t ON t.id = s.target_id
 		WHERE s.public_id = $1`
-	result, err := scanRow(repository.pool.QueryRow(ctx, query, publicID.String()))
+	args := []any{publicID.String()}
+	if user, ok := auth.UserFromContext(ctx); ok {
+		query += ` AND s.organisation_id = $2 AND ($3 = 'admin' OR s.owner_user_id = $4)`
+		args = append(args, user.OrganisationID, user.Role, user.ID)
+	} else if repository.requireIdentity {
+		return Scan{}, auth.ErrForbidden
+	}
+	result, err := scanRow(repository.pool.QueryRow(ctx, query, args...))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Scan{}, ErrNotFound
 	}
@@ -331,16 +363,24 @@ func (repository *Repository) ListByTargetPublicID(ctx context.Context, targetPu
 	if targetPublicID == uuid.Nil {
 		return nil, ErrInvalid
 	}
-	const query = `
+	if err := repository.authorizeTargetPublicID(ctx, targetPublicID); err != nil {
+		return nil, err
+	}
+	query := `
 		SELECT s.id, s.public_id::text, s.target_id, t.public_id::text, s.status,
 			s.initial_url, s.final_url, s.final_http_status, host(s.resolved_ip),
 			s.error_code, s.error_message, s.scanner_version,
-			s.started_at, s.completed_at, s.created_at
+			s.organisation_id, s.owner_user_id, s.started_at, s.completed_at, s.created_at
 		FROM scans s
 		JOIN targets t ON t.id = s.target_id
-		WHERE t.public_id = $1
-		ORDER BY s.created_at DESC, s.id DESC`
-	rows, err := repository.pool.Query(ctx, query, targetPublicID.String())
+		WHERE t.public_id = $1`
+	args := []any{targetPublicID.String()}
+	if user, ok := auth.UserFromContext(ctx); ok {
+		query += ` AND s.organisation_id = $2 AND ($3 = 'admin' OR s.owner_user_id = $4)`
+		args = append(args, user.OrganisationID, user.Role, user.ID)
+	}
+	query += ` ORDER BY s.created_at DESC, s.id DESC`
+	rows, err := repository.pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list scans: %w", err)
 	}
@@ -362,6 +402,9 @@ func (repository *Repository) ListByTargetPublicID(ctx context.Context, targetPu
 func (repository *Repository) ListTransactions(ctx context.Context, scanPublicID uuid.UUID) ([]HTTPTransaction, error) {
 	if scanPublicID == uuid.Nil {
 		return nil, ErrInvalid
+	}
+	if _, err := repository.GetByPublicID(ctx, scanPublicID); err != nil {
+		return nil, err
 	}
 	const query = `
 		SELECT tx.id, tx.scan_id, tx.sequence, tx.request_url, tx.method,
@@ -427,6 +470,9 @@ func (repository *Repository) ListCertificateObservations(
 ) ([]certificate.Observation, error) {
 	if scanPublicID == uuid.Nil {
 		return nil, ErrInvalid
+	}
+	if _, err := repository.GetByPublicID(ctx, scanPublicID); err != nil {
+		return nil, err
 	}
 	var scanID int64
 	if err := repository.pool.QueryRow(
@@ -517,6 +563,9 @@ func (repository *Repository) ListFindings(ctx context.Context, scanPublicID uui
 	if scanPublicID == uuid.Nil {
 		return nil, ErrInvalid
 	}
+	if _, err := repository.GetByPublicID(ctx, scanPublicID); err != nil {
+		return nil, err
+	}
 	var scanID int64
 	if err := repository.pool.QueryRow(
 		ctx,
@@ -593,6 +642,9 @@ func (repository *Repository) GetScoreSnapshot(
 ) (scoring.Result, error) {
 	if scanPublicID == uuid.Nil {
 		return scoring.Result{}, ErrInvalid
+	}
+	if _, err := repository.GetByPublicID(ctx, scanPublicID); err != nil {
+		return scoring.Result{}, err
 	}
 	const snapshotQuery = `
 		SELECT snapshot.id, snapshot.model_version, snapshot.overall_score
@@ -726,6 +778,9 @@ func (repository *Repository) ListCookieObservations(
 	if scanPublicID == uuid.Nil {
 		return nil, ErrInvalid
 	}
+	if _, err := repository.GetByPublicID(ctx, scanPublicID); err != nil {
+		return nil, err
+	}
 	const query = `
 		SELECT cookie.sequence, cookie.hop_sequence, cookie.name, cookie.domain,
 			cookie.path, cookie.secure, cookie.http_only, cookie.same_site,
@@ -762,6 +817,54 @@ func (repository *Repository) ListCookieObservations(
 	return results, nil
 }
 
+func (repository *Repository) authorizeScanID(ctx context.Context, scanID int64) error {
+	user, ok := auth.UserFromContext(ctx)
+	if !ok {
+		if repository.requireIdentity {
+			return auth.ErrForbidden
+		}
+		return nil
+	}
+	var found int64
+	err := repository.pool.QueryRow(ctx,
+		`SELECT id FROM scans
+		  WHERE id = $1 AND organisation_id = $2
+		    AND ($3 = 'admin' OR owner_user_id = $4)`,
+		scanID, user.OrganisationID, user.Role, user.ID,
+	).Scan(&found)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("authorize scan: %w", err)
+	}
+	return nil
+}
+
+func (repository *Repository) authorizeTargetPublicID(ctx context.Context, publicID uuid.UUID) error {
+	user, ok := auth.UserFromContext(ctx)
+	if !ok {
+		if repository.requireIdentity {
+			return auth.ErrForbidden
+		}
+		return nil
+	}
+	var found int64
+	err := repository.pool.QueryRow(ctx,
+		`SELECT id FROM targets
+		  WHERE public_id = $1 AND organisation_id = $2
+		    AND ($3 = 'admin' OR owner_user_id = $4)`,
+		publicID, user.OrganisationID, user.Role, user.ID,
+	).Scan(&found)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("authorize target: %w", err)
+	}
+	return nil
+}
+
 func scanRow(row pgx.Row) (Scan, error) {
 	var (
 		result             Scan
@@ -787,6 +890,8 @@ func scanRow(row pgx.Row) (Scan, error) {
 		&errorCode,
 		&errorMessage,
 		&result.ScannerVersion,
+		&result.OrganisationID,
+		&result.OwnerUserID,
 		&result.StartedAt,
 		&completedAt,
 		&result.CreatedAt,

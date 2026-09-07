@@ -1186,3 +1186,227 @@ Phase 16 and Milestone 7 are complete at the local implementation boundary.
 Phase 17 — Export and Reporting is next in the plan but is not assigned. Work
 stops at this boundary, and no Phase 16 commit is claimed by this documentation
 update.
+
+---
+
+## Phase 17 — Export and Reporting
+
+### Task
+
+Implement safe JSON and CSV scan exports plus a standalone printable HTML
+report, then expose completed-scan export actions in the results interface.
+
+### AI contribution
+
+Added a shared read-only report model under `backend/internal/reports` that
+loads persisted target, scan, transaction, finding, value-free cookie,
+certificate, score, scanner-version, and rule-version data. Added JSON, CSV,
+and `html/template` renderers plus API endpoints for `.json`, `.csv`, and
+`.html`, including inline print mode.
+
+CSV cells with formula-like prefixes are neutralised. Sensitive response
+headers are defensively redacted, internal scan errors are excluded, HTML
+target content is encoded, and HTML responses use `nosniff` and a restrictive
+CSP. The frontend provides accessible JSON/CSV/HTML download and print links
+only for completed scans.
+
+### Tests and evidence
+
+Focused Go report/API tests, `go vet` for affected packages, frontend export
+and results tests, typecheck, and IDE diagnostics passed. Tests cover JSON
+evidence and redaction, formula-like CSV fields, malicious HTML strings,
+response security headers, sanitised internal errors, encoded export URLs, and
+incomplete-scan gating.
+
+Manual spreadsheet inspection and human review were subsequently confirmed
+complete on 2026-07-28. The live Phase 18 flow later supplied PostgreSQL export
+integration and the final combined checks. Hosted CI remains pending. No commit
+is claimed.
+
+---
+
+## Phase 18 — Demonstration Target
+
+### Task
+
+Add an isolated deterministic HTTPS target with documented weak and secure
+profiles, then integrate it without weakening the scanner's default SSRF or TLS
+policy.
+
+### AI contribution
+
+Added a non-root `demo-target` container with nine documented profiles and a
+same-target comparison fixture. The service generates its CA and server key at
+runtime; only the public CA is shared. Compose binds demo ports to loopback and
+applies a read-only root filesystem, dropped capabilities, and
+`no-new-privileges`.
+
+Added paired default-off demo hostname/CA configuration. The destination
+validator and strict HTTP client independently require the exact normalised
+hostname before permitting private or unique-local candidates. Metadata,
+loopback, IP literals, other private hosts, off-host redirects, and TLS hostname
+or chain failures remain blocked.
+
+### Tests and evidence
+
+Profile contract, generated-certificate, configuration, destination-validator,
+and strict-client tests passed. A gated live Compose test scanned weak and
+secure states of one registered target, observed fewer findings and a higher
+score, compared resolved findings, and exported JSON.
+
+Final backend formatting/module/vet/uncached tests/builds, PostgreSQL
+integrations, frontend format/lint/typecheck/Vitest 22/22/build/audit, demo
+tests, `govulncheck`, Compose config/build/health, Docker Gitleaks, diff checks,
+and IDE diagnostics passed. Subsequent human review was confirmed complete on
+2026-07-28; hosted CI remains pending. No commit was requested or created.
+
+---
+
+## Phase 19 — Identity and Access Management
+
+### Task
+
+Add local accounts and enforce organisation/user ownership across all existing
+target, scan, comparison, and export workflows.
+
+### AI contribution
+
+Added Argon2id passwords; opaque, hash-only sessions; rotating hash-only CSRF;
+HttpOnly cookies with `Secure`/`SameSite=Strict` defaults; bootstrap
+administration; admin/member RBAC; audit events; and login/admin frontend
+flows. Migration 7 adds identity and ownership tables/columns and adopts legacy
+records. New ownership is derived from the authenticated server session.
+
+Repository predicates enforce organisation/user scope for targets and scans,
+which carries through comparison and export access. Organisation admins can
+manage and access same-organisation records; members are limited to their own.
+
+### Review and evidence
+
+A read-only AI-assisted adversarial review found no medium, high, or critical
+issue; no human review is claimed. Auth/unit/config tests, target/scan tenant
+PostgreSQL integrations, and
+`TestPhase19AuthenticatedRouterPostgresOwnership` passed. The latter uses real
+HTTP and PostgreSQL and covers same-user, cross-user, and cross-organisation
+target, scan, comparison, export, and CSRF behavior. Full Go tests/vet/builds,
+frontend 27/27, live Playwright 1/1, and Compose build/health passed.
+
+Low caveats are predictable loopback Compose bootstrap credentials and its
+plain-HTTP `Secure=false` override, global email uniqueness as an admin-level
+existence signal, login/rate limiting deferred to Phase 21, and a bootstrap-
+conflict test gap. SR-020 and TM-012 have local implementation evidence but are
+not Verified because hosted CI and human review remain absent.
+
+---
+
+## Phase 20 — CI/CD and Security Automation
+
+### Task
+
+Create pinned, blocking CI quality, test, security, container, SBOM, and
+artifact gates without claiming hosted execution.
+
+### AI contribution
+
+Added Go formatting/module/vet, Staticcheck `v0.8.0-rc.1`, Gosec `v2.28.0`
+high/high, unit/PostgreSQL integration tests, builds/artifact validation, and
+govulncheck gates. Added frontend install/format/lint/typecheck/unit/build/
+artifact/audit gates and authenticated Playwright E2E.
+
+Added Gitleaks action `v3.0.0` on Node 24 with comments disabled, Trivy
+`v0.65.0` blocking HIGH/CRITICAL including unfixed vulnerabilities, and Syft
+`v1.49.0` SPDX JSON SBOM generation with 14-day upload retention. GitHub
+Actions are commit-pinned and Go, Alpine, Node, and PostgreSQL images are
+digest-pinned. Staticcheck accepts are narrowly documented for read-only DSA
+inspection (`SA1019`) and an intentional nil-context regression (`SA1012`).
+
+### Tests, evidence, and boundaries
+
+Workflow/actionlint/YAML validation was reported passed earlier. Staticcheck
+passes; Gosec reports 0 issues; govulncheck reports 0 called vulnerabilities
+with one required-module vulnerability not called; npm audit reports 0.
+Compose configuration, digest-pinned image builds/health, Playwright 1/1, and
+`git diff --check` pass. Docker Gitleaks 8.28.0 scanned the final working tree
+with `--no-git --redact` and found no leaks.
+
+Local Trivy, SPDX SBOM, and Gitleaks v3 execution are not claimed. Hosted CI
+and human review remain pending, so SR-025 is Implemented rather than Verified.
+The frontend container remains a loopback Vite development image, not a
+production deployment artifact. The user explicitly assigned Phases 19 and 20
+in this session; Phase 21 is unassigned. No commit was requested or created.
+
+---
+
+## Phase 21 — Final Security Hardening
+
+### Task
+
+Complete the full-application security review, implement deferred login and
+scan abuse controls, close the bootstrap-conflict regression gap, and reconcile
+the threat, requirements, traceability, review, and residual-risk evidence.
+
+### AI contribution
+
+Added a bounded concurrency-safe process-local fixed-window limiter with
+atomic multi-dimension decisions, expiry, oldest-entry eviction, and
+deterministic clock tests. Added validated login/scan window, attempt, cooldown,
+and capacity settings. The API returns sanitised `429` envelopes and
+`Retry-After`; the frontend retains the timing in `APIError` and displays the
+safe server guidance.
+
+An adversarial review found two medium defects in the initial limiter design:
+failed attempts could lock out a valid account, and unauthorised users could
+consume another user's target quota before repository authorisation. The design
+was corrected so direct-IP limits apply before authentication, failed-account
+buckets do not block valid credentials, and target/cooldown keys are scoped by
+authenticated user. Regression tests cover both findings. No critical or high
+finding was identified in the required Phase 21 review areas.
+
+The PostgreSQL bootstrap-conflict test now verifies idempotent configuration and
+fail-closed mismatches. The live demo integration now authenticates with a
+cookie jar, sends rotating CSRF state, and respects cooldown.
+
+### Tests and evidence
+
+Focused limiter/config/auth/API tests, full Go formatting/vet/tests, and the
+PostgreSQL bootstrap-conflict integration passed. Review SR-026-14 records the
+scope, two corrected findings, controls with no validated medium-or-higher
+issue, and residual risks. SR-023 moved to Implemented and TM-013 to Mitigated
+at the controlled single-process boundary. Human review and hosted CI remain
+unclaimed.
+
+---
+
+## Phase 22 — Release Preparation and Demonstration
+
+### Task
+
+Package a clean, self-contained internship demonstration and controlled
+loopback release without depending on third-party websites.
+
+### AI contribution
+
+Updated setup/configuration documentation and added Mermaid architecture and
+security data-flow diagrams, the ten-step demonstration script, release
+security checklist, known limitations, and future roadmap. Generated synthetic
+weak-profile JSON, formula-neutralised CSV, and escaped HTML examples from the
+local demo target; report cookie headers remain redacted.
+
+Changed the existing Playwright target from `example.com` to `demo-target` and
+added a weak-to-secure flow covering findings, JSON download, score/finding
+comparison, and resolved evidence. Added an inert blocked-destination failure
+UI regression while retaining exhaustive SSRF enforcement in backend tests.
+The existing CI E2E job discovers both specs without workflow expansion.
+
+### Tests, evidence, and boundary
+
+Frontend format/lint/typecheck, Vitest 29/29, and build passed. Compose
+configuration, fresh image builds, service health, authenticated
+`TestDemoEnvironmentFlow`, and Playwright 2/2 passed. The setup is fully local
+and uses no third-party scan target.
+
+Milestone 8 and Phases 21–22 are complete at the controlled local
+implementation boundary. The Vite frontend, predictable fallback credentials,
+plain-HTTP cookie override, process-local limiter, and absent hosted/human
+evidence remain documented release limitations. No commit was requested or
+created.
