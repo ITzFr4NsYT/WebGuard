@@ -23,6 +23,7 @@ import (
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/scanner/redirects"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/scanner/validation"
 	"github.com/webguard-auditor/webguard-auditor/backend/internal/target"
+	"github.com/webguard-auditor/webguard-auditor/backend/internal/webui"
 )
 
 func main() {
@@ -135,32 +136,37 @@ func main() {
 		os.Exit(1)
 	}
 
+	handler := api.NewAuthenticatedRouterWithRateLimits(
+		pool,
+		targetRepository,
+		scanRepository,
+		scanService,
+		authService,
+		api.CookieSettings{
+			Name:     cfg.SessionCookieName,
+			Domain:   cfg.SessionCookieDomain,
+			Secure:   cfg.SessionCookieSecure,
+			SameSite: sameSite(cfg.SessionCookieSameSite),
+			MaxAge:   cfg.SessionDuration,
+		},
+		api.RateLimits{
+			Limiter:            ratelimit.New(cfg.RateLimitMaxEntries),
+			LoginAttempts:      cfg.LoginRateAttempts,
+			LoginWindow:        cfg.LoginRateWindow,
+			ScanAttempts:       cfg.ScanRateAttempts,
+			ScanWindow:         cfg.ScanRateWindow,
+			ScanTargetCooldown: cfg.ScanTargetCooldown,
+		},
+		cfg.DatabasePingTimeout,
+		logger,
+	)
+	if staticDir := os.Getenv("WEBGUARD_STATIC_DIR"); staticDir != "" {
+		handler = webui.New(staticDir, handler)
+	}
+
 	server := &http.Server{
-		Addr: cfg.HTTPAddress,
-		Handler: api.NewAuthenticatedRouterWithRateLimits(
-			pool,
-			targetRepository,
-			scanRepository,
-			scanService,
-			authService,
-			api.CookieSettings{
-				Name:     cfg.SessionCookieName,
-				Domain:   cfg.SessionCookieDomain,
-				Secure:   cfg.SessionCookieSecure,
-				SameSite: sameSite(cfg.SessionCookieSameSite),
-				MaxAge:   cfg.SessionDuration,
-			},
-			api.RateLimits{
-				Limiter:            ratelimit.New(cfg.RateLimitMaxEntries),
-				LoginAttempts:      cfg.LoginRateAttempts,
-				LoginWindow:        cfg.LoginRateWindow,
-				ScanAttempts:       cfg.ScanRateAttempts,
-				ScanWindow:         cfg.ScanRateWindow,
-				ScanTargetCooldown: cfg.ScanTargetCooldown,
-			},
-			cfg.DatabasePingTimeout,
-			logger,
-		),
+		Addr:              cfg.HTTPAddress,
+		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
